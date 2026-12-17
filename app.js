@@ -607,6 +607,7 @@
 
             const best = (res.best || '').trim();
             const book = res.book || null;
+            const ocrAuthor = (res.author || '').trim();
 
             if (best) {
                 // 填充书名（知识库命中则用标准名，否则用识别原文）
@@ -617,7 +618,8 @@
                     if (book.chars) charsInput.value = book.chars;
                     state.recognizedBookFilled = true;
                 } else {
-                    authorInput.value = '';
+                    // 知识库未命中：用 OCR 识别出的作者名回填，减少手动输入
+                    authorInput.value = ocrAuthor || '';
                 }
 
                 // 3) 去重：查找藏书库是否已有此书 → 有则复用
