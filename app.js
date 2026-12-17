@@ -8,7 +8,7 @@
     const Stats = window.ReadingStats;
 
     const CAT_COLORS = {
-        '绘本图画书': '#d96b3f',
+        '绘本图画书': '#3b82c4',
         '科普百科': '#6b8ba8',
         '童话故事': '#a2506b',
         '儿童文学': '#5b7d5a',
@@ -18,7 +18,7 @@
         '习惯与品格': '#c07a52',
         '未分类': '#a89c88',
     };
-    const AV_COLORS = ['#d96b3f', '#5b7d5a', '#6b8ba8', '#a2506b', '#e0a83f', '#8a6d3b'];
+    const AV_COLORS = ['#3b82c4', '#5b7d5a', '#6b8ba8', '#a2506b', '#e0a83f', '#8a6d3b'];
     const READ_TYPES = ['亲子阅读', '自主阅读'];
 
     const $ = (sel) => document.querySelector(sel);
@@ -681,13 +681,27 @@
             Store.createMember({ name, birth_month: birth });
             renderMine();
         });
+
+        // 我的-清空全部数据
+        $('#mine-reset').addEventListener('click', () => {
+            if (confirm('确定清空全部数据？此操作不可恢复，将删除所有阅读记录、藏书与参与人员。')) {
+                Store.resetDemoData();
+                refreshStatKeys();
+                renderMine();
+                renderRecord();
+                renderStats();
+                renderBooklist();
+                renderCollection();
+                alert('已清空全部数据。');
+            }
+        });
     }
 
     // ============================================================
     // 初始化
     // ============================================================
     function init() {
-        Store.seedDemoData();
+        // 正式环境不再自动填充演示数据，首屏即为空白，从零开始记录
         bindEvents();
         refreshStatKeys();
         switchTab('record');
