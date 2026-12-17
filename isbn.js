@@ -82,6 +82,29 @@ window.ISBN = (function () {
         };
     }
 
+    // 按书名联网搜索（封面 OCR 识别到书名后，用于补全作者/分类）
+    async function searchTitle(title) {
+        if (!title || !String(title).trim()) return null;
+        const q = encodeURIComponent(String(title).trim());
+        const url = 'https://www.googleapis.com/books/v1/volumes?q=' + q + '&maxResults=1';
+        try {
+            const r = await fetch(url);
+            if (!r.ok) return null;
+            const j = await r.json();
+            const item = j && j.items && j.items[0];
+            if (!item || !item.volumeInfo) return null;
+            const vi = item.volumeInfo;
+            if (!vi.title) return null;
+            return {
+                title: vi.title,
+                author: joinAuthors(vi.authors),
+                category: guessCategory(vi.title),
+                chars: 0,
+                source: 'google-title',
+            };
+        } catch (e) { return null; }
+    }
+
     // 主流程：Google 优先，超时/失败回退 Open Library
     async function lookup(isbn) {
         const norm = normalizeIsbn(isbn);
@@ -103,5 +126,5 @@ window.ISBN = (function () {
         return null;
     }
 
-    return { lookup, normalizeIsbn };
+    return { lookup, searchTitle, normalizeIsbn };
 })();
