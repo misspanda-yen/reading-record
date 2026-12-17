@@ -128,7 +128,7 @@
                 <label class="f-label">📷 封面识别（推荐）</label>
                 <div class="scan-box" id="modal-scan">
                     <input type="file" id="modal-cover" accept="image/*" capture="environment" />
-                    <div class="scan-hint" id="modal-scan-hint">点击拍照 / 选封面，自动识别书名与作者</div>
+                    <div class="scan-hint" id="modal-scan-hint">拍照/选图：拍封底条形码最快最准，拍封面则用文字识别</div>
                 </div>
                 <img id="modal-cover-preview" class="cover-preview" style="display:none" alt="封面预览"/>
                 <div class="scan-progress" id="modal-progress" style="display:none">
@@ -208,7 +208,7 @@
                 <label class="f-label">📷 封面识别（推荐）</label>
                 <div class="scan-box" id="col-scan">
                     <input type="file" id="col-cover" accept="image/*" capture="environment" />
-                    <div class="scan-hint" id="col-scan-hint">点击拍照 / 选封面，自动识别书名与作者</div>
+                    <div class="scan-hint" id="col-scan-hint">拍照/选图：拍封底条形码最快最准，拍封面则用文字识别</div>
                 </div>
                 <img id="col-cover-preview" class="cover-preview" style="display:none" alt="封面预览"/>
                 <div class="scan-progress" id="col-progress" style="display:none">
@@ -261,6 +261,8 @@
 <script src="store.js"></script>
 <script src="stats.js"></script>
 <script src="books.js"></script>
+<script src="zxing.min.js"></script>
+<script src="isbn.js"></script>
 <script src="tesseract/tesseract.min.js"></script>
 <script src="recognition.js"></script>
 <script src="app.js"></script>
