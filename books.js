@@ -211,7 +211,37 @@ window.BookDB = (function () {
         return INDEX[key] || null;
     }
 
-    // 模糊匹配：包含关键词或包含关系，返回最相似的一条
+    // 编辑距离（Levenshtein），用于容错 OCR 错字
+    function editDistance(a, b) {
+        const m = a.length, n = b.length;
+        if (!m) return n;
+        if (!n) return m;
+        const dp = new Array(n + 1);
+        for (let j = 0; j <= n; j++) dp[j] = j;
+        for (let i = 1; i <= m; i++) {
+            let prev = dp[0];
+            dp[0] = i;
+            for (let j = 1; j <= n; j++) {
+                const tmp = dp[j];
+                dp[j] = Math.min(
+                    dp[j] + 1,        // 删除
+                    dp[j - 1] + 1,    // 插入
+                    prev + (a[i - 1] === b[j - 1] ? 0 : 1) // 替换
+                );
+                prev = tmp;
+            }
+        }
+        return dp[n];
+    }
+
+    // 相似度：1 - 编辑距离 / 较长串长度
+    function similarity(a, b) {
+        const maxLen = Math.max(a.length, b.length);
+        if (!maxLen) return 0;
+        return 1 - editDistance(a, b) / maxLen;
+    }
+
+    // 模糊匹配：包含关键词 / 包含关系 / 编辑距离相似，返回最相似的一条
     function matchFuzzy(title) {
         const norm = normalize(title);
         if (!norm) return null;
@@ -223,8 +253,17 @@ window.BookDB = (function () {
             else if (key.indexOf(norm) >= 0) { score = 500 + norm.length; }
             else if (norm.indexOf(key) >= 0) { score = 300 + key.length; }
             else if (norm.length >= 3 && key.indexOf(norm.slice(0, 3)) >= 0) { score = 100; }
+            else {
+                // 容错：编辑距离相似度，容忍 OCR 错 1-2 个字
+                const sim = similarity(norm, key);
+                if (sim >= 0.75 && Math.abs(norm.length - key.length) <= 2) {
+                    // 相似度越高、书名越长（信息量越大）分越高
+                    score = 60 + Math.round(sim * 100) + Math.min(key.length, 20);
+                }
+            }
             if (score > bestScore) { bestScore = score; best = entry; }
         });
+        // 阈值：精确/包含 要求 >50；编辑距离相似 要求更高防止误匹配
         return best && bestScore > 50 ? best : null;
     }
 
