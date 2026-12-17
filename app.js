@@ -154,7 +154,7 @@
         $('#modal-cover-preview').style.display = 'none';
         $('#modal-progress').style.display = 'none';
         $('#modal-result').style.display = 'none';
-        $('#modal-scan-hint').textContent = '点击拍照 / 选封面，自动识别书名与作者';
+        $('#modal-scan-hint').textContent = '拍照/选图：拍封底条形码最快最准，拍封面则用文字识别';
 
         showModal();
     }
@@ -456,7 +456,7 @@
         $('#col-cover-preview').style.display = 'none';
         $('#col-progress').style.display = 'none';
         $('#col-result').style.display = 'none';
-        $('#col-scan-hint').textContent = '点击拍照 / 选封面，自动识别书名与作者';
+        $('#col-scan-hint').textContent = '拍照/选图：拍封底条形码最快最准，拍封面则用文字识别';
         showColModal();
     }
 
@@ -600,43 +600,86 @@
         };
 
         try {
-            const res = await window.Recognition.recognize(file, (pct) => {
-                bar.style.width = pct + '%';
-                progText.textContent = (pct < 5 ? '正在加载识别引擎…' : '正在识别封面 ' + pct + '%');
-            });
-
-            const best = (res.best || '').trim();
-            const book = res.book || null;
-            const ocrAuthor = (res.author || '').trim();
-
-            if (best) {
-                // 填充书名（知识库命中则用标准名，否则用识别原文）
-                titleInput.value = book ? book.title : best;
-                if (book) {
-                    authorInput.value = book.author || '';
-                    if (book.category) catSelect.value = book.category;
-                    if (book.chars) charsInput.value = book.chars;
-                    state.recognizedBookFilled = true;
-                } else {
-                    // 知识库未命中：用 OCR 识别出的作者名回填，减少手动输入
-                    authorInput.value = ocrAuthor || '';
+            // ============ 1) 条码优先：扫 ISBN 条形码（快+准） ============
+            progText.textContent = '正在识别条形码…';
+            const isbn = await window.Recognition.detectBarcode(file);
+            let filled = false;
+            let isbnSource = '';
+            if (isbn) {
+                // 存入表单（可为后续展示）
+                // 联网查 ISBN → 书名/作者/分类
+                progText.textContent = '正在联网查询图书信息…';
+                try {
+                    const info = await window.ISBN.lookup(isbn);
+                    if (info && info.title) {
+                        titleInput.value = info.title;
+                        authorInput.value = info.author || '';
+                        if (info.category) catSelect.value = info.category;
+                        if (info.chars) charsInput.value = info.chars;
+                        state.recognizedBookFilled = true;
+                        filled = true;
+                        // 去重复用藏书库
+                        const existing = Store.findBookByTitleAuthor(titleInput.value.trim(), authorInput.value.trim());
+                        if (existing) {
+                            state.recognizedBookId = existing.id;
+                            finalizeShow('📖', '✓ 条码命中《' + existing.title + '》，保存时复用原书目', 'ok');
+                        } else {
+                            finalizeShow('✅', '✓ 条码识别成功《' + info.title + '》(' + info.source + ')，已补全作者/分类', 'ok');
+                        }
+                    } else {
+                        // ISBN 有效但未查到 → 暂存 isbn 供通用处理
+                        state.recognizedBookId = '';
+                        // 仍给用户 ISBN 提示
+                        finalizeShow('🔍', '✓ 已识别条形码 ISBN ' + isbn + '，但未查到图书信息，可手动输入', 'warn');
+                        filled = true; // 至少让用户知道条码识别成功
+                        isbnSource = isbn;
+                    }
+                } catch (e) {
+                    finalizeShow('🔍', '✓ 已识别条形码 ISBN ' + isbn + '，联网查询失败，可手动输入', 'warn');
+                    isbnSource = isbn;
                 }
+            }
 
-                // 3) 去重：查找藏书库是否已有此书 → 有则复用
-                const existing = Store.findBookByTitleAuthor(titleInput.value.trim(), authorInput.value.trim());
-                if (existing) {
-                    state.recognizedBookId = existing.id;
-                    finalizeShow('📖', '已识别并命中藏书库《' + existing.title + '》，保存时复用原书目', 'ok');
-                } else if (book) {
-                    finalizeShow('✅', '识别成功《' + book.title + '》，已自动补全作者/类型/字数', 'ok');
-                } else {
-                    finalizeShow('🔍', '识别到《' + best + '》，知识库暂无此书，请核对书名与作者', 'warn');
-                }
-            } else {
-                finalizeShow('⚠️', '未能识别到书名，请换一张更清晰的封面或手动输入', 'warn');
+            // ============ 2) OCR 兜底：条码未识别到或未成功填充 ============
+            if (!filled) {
+                const res = await window.Recognition.recognize(file, (ppct) => {
+                    bar.style.width = ppct + '%';
+                    progText.textContent = (ppct < 5 ? '正在加载识别引擎…' : '正在识别封面 ' + ppct + '%');
+                });
+
+                const best = (res.best || '').trim();
+                const book = res.book || null;
+                const ocrAuthor = (res.author || '').trim();
+
+                const fillFromOcr = () => {
+                    if (best) {
+                        titleInput.value = book ? book.title : best;
+                        if (book) {
+                            authorInput.value = book.author || '';
+                            if (book.category) catSelect.value = book.category;
+                            if (book.chars) charsInput.value = book.chars;
+                            state.recognizedBookFilled = true;
+                        } else {
+                            authorInput.value = ocrAuthor || '';
+                        }
+                        // 去重复用藏书库
+                        const existing = Store.findBookByTitleAuthor(titleInput.value.trim(), authorInput.value.trim());
+                        if (existing) {
+                            state.recognizedBookId = existing.id;
+                            finalizeShow('📖', '识别到并命中藏书库《' + existing.title + '》，保存时复用原书目', 'ok');
+                        } else if (book) {
+                            finalizeShow('✅', '识别成功《' + book.title + '》，已自动补全作者/类型/字数', 'ok');
+                        } else {
+                            finalizeShow('🔍', '识别到《' + best + '》，知识库暂无此书，请核对书名与作者', 'warn');
+                        }
+                    } else {
+                        finalizeShow('⚠️', '未能识别到书名，请换一张更清晰的封面或手动输入', 'warn');
+                    }
+                };
+                fillFromOcr();
             }
         } catch (err) {
-            console.error('OCR error:', err);
+            console.error('识别 error:', err);
             finalizeShow('⚠️', '识别失败：' + ((err && err.message) || '未知错误') + '，可手动输入', 'err');
         }
     }
