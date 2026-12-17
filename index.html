@@ -120,15 +120,25 @@
                 <button class="modal-close" id="modal-cancel">×</button>
             </div>
             <div class="modal-body">
-                <label class="f-label">选择书目（藏书库）</label>
-                <select id="modal-book"></select>
-
-                <div class="or-divider">— 或手动新建书目 —</div>
+                <!-- 拍照识别区 -->
+                <label class="f-label">📷 封面识别（推荐）</label>
+                <div class="scan-box" id="modal-scan">
+                    <input type="file" id="modal-cover" accept="image/*" capture="environment" />
+                    <div class="scan-hint" id="modal-scan-hint">点击拍照 / 选封面，自动识别书名与作者</div>
+                </div>
+                <img id="modal-cover-preview" class="cover-preview" style="display:none" alt="封面预览"/>
+                <div class="scan-progress" id="modal-progress" style="display:none">
+                    <div class="scan-track"><div class="scan-progress-bar" id="modal-progress-bar"></div></div>
+                    <div class="scan-progress-text" id="modal-progress-text">识别中…</div>
+                </div>
+                <div class="scan-result" id="modal-result" style="display:none">
+                    <span id="modal-result-icon"></span><span id="modal-result-text"></span>
+                </div>
 
                 <label class="f-label">书名 *</label>
-                <input id="modal-title-input" type="text" placeholder="输入书名" />
+                <input id="modal-title-input" type="text" placeholder="识别到的书名，可修改" />
                 <label class="f-label">作者</label>
-                <input id="modal-author" type="text" placeholder="输入作者" />
+                <input id="modal-author" type="text" placeholder="系统自动填写，可修改" />
                 <div class="f-row">
                     <div class="f-col">
                         <label class="f-label">类型</label>
@@ -146,19 +156,20 @@
                     </div>
                     <div class="f-col">
                         <label class="f-label">字数</label>
-                        <input id="modal-chars" type="number" placeholder="如 80000" />
+                        <input id="modal-chars" type="number" placeholder="系统自动填写，可修改" />
                     </div>
                 </div>
-
-                <label class="f-label">封面（可选）</label>
-                <input id="modal-cover" type="file" accept="image/*" />
-                <img id="modal-cover-preview" class="cover-preview" style="display:none" alt="封面预览"/>
 
                 <label class="f-label">阅读类型</label>
                 <div class="seg-group" id="modal-readtype"></div>
 
-                <label class="f-label">参与人员（可多选）</label>
-                <div class="chk-wrap" id="modal-members"></div>
+                <!-- 参与人员：随阅读类型变化 -->
+                <div class="members-block" id="modal-members-block">
+                    <div class="members-auto" id="modal-members-auto" style="display:none">
+                        ✅ 亲子阅读：默认名单内所有成员均已参与，无需选择
+                    </div>
+                    <div class="chk-wrap" id="modal-members"></div>
+                </div>
 
                 <div class="f-row">
                     <div class="f-col">
@@ -189,10 +200,25 @@
                 <button class="modal-close" id="col-cancel">×</button>
             </div>
             <div class="modal-body">
+                <!-- 拍照识别区 -->
+                <label class="f-label">📷 封面识别（推荐）</label>
+                <div class="scan-box" id="col-scan">
+                    <input type="file" id="col-cover" accept="image/*" capture="environment" />
+                    <div class="scan-hint" id="col-scan-hint">点击拍照 / 选封面，自动识别书名与作者</div>
+                </div>
+                <img id="col-cover-preview" class="cover-preview" style="display:none" alt="封面预览"/>
+                <div class="scan-progress" id="col-progress" style="display:none">
+                    <div class="scan-track"><div class="scan-progress-bar" id="col-progress-bar"></div></div>
+                    <div class="scan-progress-text" id="col-progress-text">识别中…</div>
+                </div>
+                <div class="scan-result" id="col-result" style="display:none">
+                    <span id="col-result-icon"></span><span id="col-result-text"></span>
+                </div>
+
                 <label class="f-label">书名 *</label>
-                <input id="col-title" type="text" placeholder="输入书名" />
+                <input id="col-title" type="text" placeholder="识别到的书名，可修改" />
                 <label class="f-label">作者</label>
-                <input id="col-author" type="text" placeholder="输入作者" />
+                <input id="col-author" type="text" placeholder="系统自动填写，可修改" />
                 <div class="f-row">
                     <div class="f-col">
                         <label class="f-label">类型</label>
@@ -210,7 +236,7 @@
                     </div>
                     <div class="f-col">
                         <label class="f-label">字数</label>
-                        <input id="col-chars" type="number" placeholder="如 80000" />
+                        <input id="col-chars" type="number" placeholder="系统自动填写，可修改" />
                     </div>
                 </div>
             </div>
@@ -230,6 +256,9 @@
 
 <script src="store.js"></script>
 <script src="stats.js"></script>
+<script src="books.js"></script>
+<script src="tesseract/tesseract.min.js"></script>
+<script src="recognition.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
