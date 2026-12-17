@@ -124,20 +124,19 @@
                 <button class="modal-close" id="modal-cancel">×</button>
             </div>
             <div class="modal-body">
-                <!-- 拍照识别区：封面OCR + 条形码，双入口 -->
+                <!-- 拍照识别区：封面OCR + 条形码扫描，双入口 -->
                 <label class="f-label">📷 识别图书</label>
                 <div class="scan-duo">
                     <div class="scan-box" id="modal-scan-ocr">
                         <input type="file" id="modal-cover" accept="image/*" capture="environment" />
                         <span class="scan-emoji">📖</span>
                         <span class="scan-title">拍封面</span>
-                        <div class="scan-hint">文字识别书名作者</div>
+                        <div class="scan-hint">文字识别书名（联网补全）</div>
                     </div>
-                    <div class="scan-box" id="modal-scan-barcode">
-                        <input type="file" id="modal-cover-barcode" accept="image/*" capture="environment" />
+                    <div class="scan-box" id="modal-scan-barcode" data-scan="record">
                         <span class="scan-emoji">🔢</span>
-                        <span class="scan-title">拍条形码</span>
-                        <div class="scan-hint">ISBN 秒出书名（需联网）</div>
+                        <span class="scan-title">扫条形码</span>
+                        <div class="scan-hint">摄像头扫 ISBN，秒出书名</div>
                     </div>
                 </div>
                 <img id="modal-cover-preview" class="cover-preview" style="display:none" alt="封面预览"/>
@@ -214,20 +213,19 @@
                 <button class="modal-close" id="col-cancel">×</button>
             </div>
             <div class="modal-body">
-                <!-- 拍照识别区：封面OCR + 条形码，双入口 -->
+                <!-- 拍照识别区：封面OCR + 条形码扫描，双入口 -->
                 <label class="f-label">📷 识别图书</label>
                 <div class="scan-duo">
                     <div class="scan-box" id="col-scan-ocr">
                         <input type="file" id="col-cover" accept="image/*" capture="environment" />
                         <span class="scan-emoji">📖</span>
                         <span class="scan-title">拍封面</span>
-                        <div class="scan-hint">文字识别书名作者</div>
+                        <div class="scan-hint">文字识别书名（联网补全）</div>
                     </div>
-                    <div class="scan-box" id="col-scan-barcode">
-                        <input type="file" id="col-cover-barcode" accept="image/*" capture="environment" />
+                    <div class="scan-box" id="col-scan-barcode" data-scan="collection">
                         <span class="scan-emoji">🔢</span>
-                        <span class="scan-title">拍条形码</span>
-                        <div class="scan-hint">ISBN 秒出书名（需联网）</div>
+                        <span class="scan-title">扫条形码</span>
+                        <div class="scan-hint">摄像头扫 ISBN，秒出书名</div>
                     </div>
                 </div>
                 <img id="col-cover-preview" class="cover-preview" style="display:none" alt="封面预览"/>
@@ -267,6 +265,24 @@
             <div class="modal-foot">
                 <button class="btn-ghost" id="col-cancel2">取消</button>
                 <button class="btn-primary" id="col-save">保存藏书</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 条形码实时扫描 Modal（摄像头） ===== -->
+    <div class="scanner-overlay" id="scanner-overlay">
+        <div class="scanner-panel">
+            <div class="scanner-head">
+                <div class="scanner-title" id="scanner-title">扫条形码</div>
+                <button class="modal-close" id="scanner-close">×</button>
+            </div>
+            <div class="scanner-body">
+                <video id="scanner-video" class="scanner-video" playsinline muted></video>
+                <div class="scanner-frame" id="scanner-frame"></div>
+                <div class="scanner-tip" id="scanner-tip">将条形码对准取景框，自动识别</div>
+            </div>
+            <div class="scanner-foot">
+                <button class="btn-ghost" id="scanner-manual">手动输入 ISBN</button>
             </div>
         </div>
     </div>
