@@ -49,6 +49,9 @@
         colCats: {},             // 缓存分类分布
         // 封面图 dataURL（file input 不能直接赋值，用此变量暂存）
         coverDataUrl: '',
+        // 识别后的书目信息（供保存时复用/去重）
+        recognizedBookId: '',    // 识别命中藏书库已有书的 id
+        recognizedBookFilled: false, // 识别是否已自动填入书名/作者/类型
     };
 
     const MODES = ['月', '季', '年'];
@@ -127,54 +130,88 @@
     // ============================================================
     function openRecordModal() {
         const members = Store.listMembers();
-        const books = Store.listBooks();
         $('#modal-title').textContent = '记录一本书';
 
-        // 书目选择（从藏书库/手动新建）
-        let bookOpts = '<option value="">--- 从藏书库选择 / 或手动新建 ---</option>';
-        books.forEach((b) => { bookOpts += '<option value="' + b.id + '">' + esc(b.title) + '</option>'; });
-        $('#modal-book').innerHTML = bookOpts;
-
-        // 也可手动输入书名新建（自动识别为后续云服务能力，见底部说明）
+        // 书名/作者/类型/字数：拍照识别自动填入，手动可改
         $('#modal-title-input').value = '';
         $('#modal-author').value = '';
         $('#modal-category').value = '绘本图画书';
         $('#modal-chars').value = '';
-        $('#modal-readtype').innerHTML = READ_TYPES.map((t) => '<button type="button" class="seg sel" data-t="' + t + '">' + t + '</button>').join('');
         $('#modal-note').value = '';
         $('#modal-date').value = today();
 
-        // 参与人多选
-        const memberWrap = $('#modal-members');
-        memberWrap.innerHTML = members.length
-            ? members.map((m) => '<label class="chk"><input type="checkbox" value="' + m.id + '"> ' + esc(m.name) + '</label>').join('')
-            : '<div class="empty-sm">暂无参与人员，请先到「我的」添加。</div>';
+        // 阅读类型：默认亲子阅读
+        $('#modal-readtype').innerHTML = READ_TYPES.map((t, i) => '<button type="button" class="seg' + (i === 0 ? ' sel' : '') + '" data-t="' + t + '">' + t + '</button>').join('');
 
-        // 封面图
+        // 参与人员：依赖阅读类型
+        renderMembersByReadType('亲子阅读');
+
+        // 识别区状态重置
         state.coverDataUrl = '';
+        state.recognizedBookId = '';
+        state.recognizedBookFilled = false;
         $('#modal-cover').value = '';
         $('#modal-cover-preview').style.display = 'none';
+        $('#modal-progress').style.display = 'none';
+        $('#modal-result').style.display = 'none';
+        $('#modal-scan-hint').textContent = '点击拍照 / 选封面，自动识别书名与作者';
 
         showModal();
     }
 
-    // 简化：当前版本手动录入 + 可选封面。自动识别书名/类型/字数在云服务接入后启用（见代码末尾）。
+    // 根据阅读类型渲染「参与人员」区块
+    //  亲子阅读：默认名单内所有成员参与，隐藏勾选框，显示自动提示
+    //  自主阅读：显示成员勾选框，需手动选择
+    function renderMembersByReadType(readType) {
+        const members = Store.listMembers();
+        const autoBlock = $('#modal-members-auto');
+        const chkWrap = $('#modal-members');
+        if (readType === '亲子阅读') {
+            autoBlock.style.display = 'block';
+            chkWrap.style.display = 'none';
+            chkWrap.innerHTML = '';
+        } else {
+            autoBlock.style.display = 'none';
+            chkWrap.style.display = 'block';
+            chkWrap.innerHTML = members.length
+                ? members.map((m) => '<label class="chk"><input type="checkbox" value="' + m.id + '"> ' + esc(m.name) + '</label>').join('')
+                : '<div class="empty-sm">暂无参与人员，请先到「我的」添加。</div>';
+        }
+    }
+
+    // 保存记录
     function submitRecord() {
-        const bookSel = $('#modal-book').value;
-        let bookId = bookSel;
+        // 1) 书名（拍照识别或手动输入）
+        const title = $('#modal-title-input').value.trim();
+        if (!title) { alert('请先拍照识别或输入书名。'); return; }
+
+        // 2) 书目：优先复用「识别命中」的藏书库书目；否则按书名+作者查藏书库去重；没有再新建
+        const author = $('#modal-author').value.trim();
+        let bookId = state.recognizedBookId;
         if (!bookId) {
-            const title = $('#modal-title-input').value.trim();
-            if (!title) { alert('请选择藏书中书目，或输入书名新建。'); return; }
-            const author = $('#modal-author').value.trim();
-            const category = $('#modal-category').value;
-            const chars = $('#modal-chars').value ? Number($('#modal-chars').value) : '';
-            const cover = state.coverDataUrl || '';
-            const book = Store.createBook({ title, author, category, chars, cover_path: cover, read_status: '未读' });
-            bookId = book.id;
+            const existing = Store.findBookByTitleAuthor(title, author);
+            if (existing) {
+                bookId = existing.id;
+            } else {
+                const category = $('#modal-category').value;
+                const chars = $('#modal-chars').value ? Number($('#modal-chars').value) : '';
+                const cover = state.coverDataUrl || '';
+                // 记录一本书后，该书在藏书库中标记为「已读」（藏书库与书单库共用 books 底表）
+                const book = Store.createBook({ title, author, category, chars, cover_path: cover, read_status: '未读' });
+                bookId = book.id;
+            }
         }
 
+        // 3) 阅读类型：亲子阅读默认全名单；自主阅读取勾选成员
         const readType = $('#modal-readtype').querySelector('.seg.sel').dataset.t || '亲子阅读';
-        const member_ids = $$('#modal-members input:checked').map((i) => i.value);
+        let member_ids;
+        if (readType === '亲子阅读') {
+            member_ids = Store.listMembers().map((m) => m.id); // 默认名单内所有成员
+        } else {
+            member_ids = $$('#modal-members input:checked').map((i) => i.value);
+            if (!member_ids.length) { alert('自主阅读请至少选择一名参与成员。'); return; }
+        }
+
         const read_date = $('#modal-date').value || today();
         const note = $('#modal-note').value.trim();
         const readCount = Number($('#modal-count').value) || 1;
@@ -413,13 +450,35 @@
         $('#col-author').value = '';
         $('#col-category').value = '绘本图画书';
         $('#col-chars').value = '';
+        // 识别状态重置
+        state.recognizedBookId = '';
+        $('#col-cover').value = '';
+        $('#col-cover-preview').style.display = 'none';
+        $('#col-progress').style.display = 'none';
+        $('#col-result').style.display = 'none';
+        $('#col-scan-hint').textContent = '点击拍照 / 选封面，自动识别书名与作者';
         showColModal();
     }
 
     function submitCollection() {
         const title = $('#col-title').value.trim();
-        if (!title) { alert('请输入书名。'); return; }
+        if (!title) { alert('请先拍照识别或输入书名。'); return; }
         const author = $('#col-author').value.trim();
+
+        // 按「书名 + 作者」去重：藏书库已有此书，则不新建，提示复用
+        let bookId = state.recognizedBookId;
+        let existing = null;
+        if (!bookId) {
+            existing = Store.findBookByTitleAuthor(title, author);
+            if (existing) { bookId = existing.id; }
+        }
+        if (bookId) {
+            hideColModal();
+            alert('藏书库中已有此书目「' + title + '」，已复用原书目，未重复新增。');
+            renderCollection();
+            return;
+        }
+
         const category = $('#col-category').value;
         const chars = $('#col-chars').value ? Number($('#col-chars').value) : '';
         Store.createBook({ title, author, category, chars, cover_path: '', read_status: '未读' });
@@ -465,6 +524,121 @@
         $('#col-modal').classList.remove('open');
     }
 
+    // ============================================================
+    // 拍照封面识别（记录 / 藏书共用的统一流程）
+    // ============================================================
+    // 压缩图片为 dataURL，控制体积便于预览与保存
+    function compressImage(file, maxW, quality) {
+        maxW = maxW || 1200;
+        quality = quality || 0.8;
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    let w = img.width, h = img.height;
+                    if (w > maxW) { h = Math.round(h * maxW / w); w = maxW; }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = w; canvas.height = h;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, w, h);
+                    resolve(canvas.toDataURL('image/jpeg', quality));
+                };
+                img.onerror = () => reject(new Error('图片加载失败'));
+                img.src = e.target.result;
+            };
+            reader.onerror = () => reject(new Error('读取图片失败'));
+            reader.readAsDataURL(file);
+        });
+    }
+
+    // 统一处理拍照/选图 → OCR 识别书名 → 补全作者/类型/字数 → 去重藏书库
+    // mode = 'record'（记录一本书）| 'collection'（录入藏书）
+    async function handleCoverScan(mode, e) {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const pfx = mode === 'record' ? 'modal-' : 'col-';
+        const progress = $('#' + pfx + 'progress');
+        const bar = $('#' + pfx + 'progress-bar');
+        const progText = $('#' + pfx + 'progress-text');
+        const result = $('#' + pfx + 'result');
+        const resultIcon = $('#' + pfx + 'result-icon');
+        const resultText = $('#' + pfx + 'result-text');
+        const preview = $('#' + pfx + 'cover-preview');
+        const isRecord = mode === 'record';
+        const titleInput = $(isRecord ? '#modal-title-input' : '#col-title');
+        const authorInput = $(isRecord ? '#modal-author' : '#col-author');
+        const catSelect = $(isRecord ? '#modal-category' : '#col-category');
+        const charsInput = $(isRecord ? '#modal-chars' : '#col-chars');
+
+        // 重置识别态
+        state.recognizedBookId = '';
+        state.recognizedBookFilled = false;
+        result.style.display = 'none';
+
+        // 1) 压缩图片 → 预览
+        try {
+            state.coverDataUrl = await compressImage(file);
+            preview.src = state.coverDataUrl;
+            preview.style.display = 'block';
+        } catch (err) {
+            // 压缩失败不阻断识别，仍用原图路径识别
+            try { state.coverDataUrl = ''; } catch (e2) {}
+        }
+
+        // 2) 显示进度，开始离线 OCR
+        progress.style.display = 'block';
+        bar.style.width = '0%';
+        progText.textContent = '正在加载识别引擎…';
+
+        const finalizeShow = (icon, text, cls) => {
+            resultIcon.textContent = icon;
+            resultText.textContent = text;
+            result.className = 'scan-result ' + (cls || '');
+            result.style.display = 'block';
+            progress.style.display = 'none';
+        };
+
+        try {
+            const res = await window.Recognition.recognize(file, (pct) => {
+                bar.style.width = pct + '%';
+                progText.textContent = (pct < 5 ? '正在加载识别引擎…' : '正在识别封面 ' + pct + '%');
+            });
+
+            const best = (res.best || '').trim();
+            const book = res.book || null;
+
+            if (best) {
+                // 填充书名（知识库命中则用标准名，否则用识别原文）
+                titleInput.value = book ? book.title : best;
+                if (book) {
+                    authorInput.value = book.author || '';
+                    if (book.category) catSelect.value = book.category;
+                    if (book.chars) charsInput.value = book.chars;
+                    state.recognizedBookFilled = true;
+                } else {
+                    authorInput.value = '';
+                }
+
+                // 3) 去重：查找藏书库是否已有此书 → 有则复用
+                const existing = Store.findBookByTitleAuthor(titleInput.value.trim(), authorInput.value.trim());
+                if (existing) {
+                    state.recognizedBookId = existing.id;
+                    finalizeShow('📖', '已识别并命中藏书库《' + existing.title + '》，保存时复用原书目', 'ok');
+                } else if (book) {
+                    finalizeShow('✅', '识别成功《' + book.title + '》，已自动补全作者/类型/字数', 'ok');
+                } else {
+                    finalizeShow('🔍', '识别到《' + best + '》，知识库暂无此书，请核对书名与作者', 'warn');
+                }
+            } else {
+                finalizeShow('⚠️', '未能识别到书名，请换一张更清晰的封面或手动输入', 'warn');
+            }
+        } catch (err) {
+            console.error('OCR error:', err);
+            finalizeShow('⚠️', '识别失败：' + ((err && err.message) || '未知错误') + '，可手动输入', 'err');
+        }
+    }
+
     // 参与人 / 照片处理等事件绑定
     function bindEvents() {
         // Tab 栏
@@ -477,39 +651,20 @@
         $('#modal-save').addEventListener('click', submitRecord);
         $('#modal-overlay').addEventListener('click', (e) => { if (e.target === e.currentTarget) hideModal(); });
 
-        // 阅读类型分段选择
+        // 阅读类型分段选择：联动「参与人员」的显示与选择
         $('#modal-readtype').addEventListener('click', (e) => {
             const b = e.target.closest('.seg'); if (!b) return;
             $$('#modal-readtype .seg').forEach((s) => s.classList.remove('sel'));
             b.classList.add('sel');
+            renderMembersByReadType(b.dataset.t);
         });
 
-        // 封面文件选择（压缩存 dataURL，暂存到 state.coverDataUrl）
-        $('#modal-cover').addEventListener('change', (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = (ev) => {
-                const img = document.createElement('img');
-                img.onload = () => {
-                    const canvas = document.createElement('canvas');
-                    const maxW = 480;
-                    const scale = img.width > maxW ? maxW / img.width : 1;
-                    canvas.width = img.width * scale;
-                    canvas.height = img.height * scale;
-                    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-                    const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
-                    state.coverDataUrl = dataUrl;
-                    const pv = $('#modal-cover-preview');
-                    pv.src = dataUrl; pv.style.display = 'block';
-                };
-                img.src = ev.target.result;
-            };
-            reader.readAsDataURL(file);
-        });
+        // 封面识别（记录）：拍照 → OCR 识别书名 → 补全作者/类型/字数 → 去重藏书库
+        $('#modal-cover').addEventListener('change', (e) => handleCoverScan('record', e));
 
-        // 藏书 modal
+        // 藏书 modal：打开 + 封面识别 + 保存
         $('#open-collection').addEventListener('click', openCollectionModal);
+        $('#col-cover').addEventListener('change', (e) => handleCoverScan('collection', e));
         $('#col-cancel').addEventListener('click', hideColModal);
         $('#col-cancel2').addEventListener('click', hideColModal);
         $('#col-save').addEventListener('click', submitCollection);
