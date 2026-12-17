@@ -712,7 +712,7 @@
             try { await video.play(); } catch (e) { /* 已加载则忽略 */ }
             scanner.stream = stream;
 
-            const reader = new ZXing.BrowserMultiFormatReader();
+            // zxing 的 BrowserMultiFormatReader 在「构造函数」接收 hints，而非 setOptions
             const hints = new Map();
             const formats = [
                 ZXing.BarcodeFormat.EAN_13,
@@ -720,8 +720,9 @@
                 ZXing.BarcodeFormat.UPC_A,
                 ZXing.BarcodeFormat.UPC_E,
             ];
-            formats.forEach((f) => hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, (hints.get(ZXing.DecodeHintType.POSSIBLE_FORMATS) || []).concat([f])));
-            reader.setOptions({ hints, tryHarder: true });
+            hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
+            hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+            const reader = new ZXing.BrowserMultiFormatReader(hints);
             scanner.reader = reader;
 
             tip.textContent = '将条形码对准取景框，自动识别';
