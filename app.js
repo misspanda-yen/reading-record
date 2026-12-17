@@ -666,19 +666,52 @@
     let scanner = null; // { mode, reader, stream }
 
     function openScanner(mode) {
+        // 关闭上一步可能残留的扫码
+        stopCamera();
         scanner = { mode: mode, reader: null, stream: null };
         const overlay = $('#scanner-overlay');
         const title = $('#scanner-title');
+        const tip = $('#scanner-tip');
+        const video = $('#scanner-video');
         overlay.classList.add('open');
         title.textContent = (mode === 'record' ? '记录一本书' : '录入藏书') + ' · 扫条形码';
+        tip.textContent = '正在启动摄像头…';
+        video.srcObject = null;
         startCamera();
+    }
+
+    function isSecure() {
+        try { return window.isSecureContext === true; } catch (e) { return false; }
     }
 
     async function startCamera() {
         const tip = $('#scanner-tip');
         const video = $('#scanner-video');
-        tip.textContent = '正在启动摄像头…';
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            tip.textContent = '当前浏览器不支持摄像头，请升级或改用「手动输入 ISBN」';
+            return;
+        }
+        if (!isSecure()) {
+            tip.textContent = '需要 HTTPS 安全环境才能调用摄像头。请通过 https:// 地址访问（已满足则重启后重试），或「手动输入 ISBN」';
+            return;
+        }
+        tip.textContent = '正在请求摄像头权限，请点击「允许」…';
+
+        let stream = null;
         try {
+            // 显式请求摄像头：优先后置（facingMode: environment），失败则任意摄像头
+            const constraints = { audio: false, video: { facingMode: { ideal: 'environment' } } };
+            try {
+                stream = await navigator.mediaDevices.getUserMedia(constraints);
+            } catch (envErr) {
+                // 某些设备不识别 environment → 退回任意摄像头
+                stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+            }
+
+            video.srcObject = stream;
+            try { await video.play(); } catch (e) { /* 已加载则忽略 */ }
+            scanner.stream = stream;
+
             const reader = new ZXing.BrowserMultiFormatReader();
             const hints = new Map();
             const formats = [
@@ -689,29 +722,32 @@
             ];
             formats.forEach((f) => hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, (hints.get(ZXing.DecodeHintType.POSSIBLE_FORMATS) || []).concat([f])));
             reader.setOptions({ hints, tryHarder: true });
-
             scanner.reader = reader;
-            // decodeFromVideoDevice(undefined) 默认后置摄像头
-            const result = await reader.decodeFromVideoDevice(undefined, video, (txt, err) => {
+
+            tip.textContent = '将条形码对准取景框，自动识别';
+            // 连续解码（直接用已拿到的 MediaStream）
+            await reader.decodeFromStream(stream, video, (txt) => {
                 if (txt) {
-                    // 识别到条码 → 停用并处理
-                    reader.reset();
-                    stopCamera();
                     const isbn = window.Recognition.normalizeIsbn(txt);
                     if (isbn) {
+                        stopCamera();
                         handleIsbn(scanner.mode, isbn);
                     } else {
-                        $('#scanner-tip').textContent = '未识别到有效 ISBN，请对准条形码重试';
+                        tip.textContent = '未识别到有效 ISBN，请对准条形码重试';
                     }
                 }
             });
-            scanner.stream = result; // 返回 MediaStream（部分实现）
-            // 确保拿到视频流以便关闭
-            if (video && video.srcObject) scanner.stream = video.srcObject;
-            tip.textContent = '将条形码对准取景框，自动识别';
         } catch (e) {
             console.error('摄像头启动失败:', e);
-            tip.textContent = '无法启动摄像头（可能被拒绝或需 HTTPS），可「手动输入 ISBN」';
+            let msg = (e && e.message) || '未知错误';
+            // 常见错误人性化提示
+            if (/NotAllowedError|Permission|denied|refused/i.test(msg)) {
+                tip.textContent = '摄像头权限被拒绝。请在浏览器地址栏的「摄像头/权限」允许本网站，然后重新点击「扫条形码」，或「手动输入 ISBN」';
+            } else if (/NotFound|no camera|Overconstrained/i.test(msg)) {
+                tip.textContent = '未找到可用摄像头，或手机浏览器不允许调用。请用系统浏览器打开，或「手动输入 ISBN」';
+            } else {
+                tip.textContent = '摄像头启动失败：' + msg + '。可「手动输入 ISBN」';
+            }
         }
     }
 
