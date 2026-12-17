@@ -796,6 +796,34 @@ input:focus {
     color: var(--ink-soft);
     pointer-events: none;
 }
+
+/* ============ 双入口：封面OCR + 条形码，并排 ============ */
+.scan-duo {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+.scan-duo .scan-box {
+    padding: 16px 10px;
+}
+.scan-duo .scan-box .scan-emoji {
+    font-size: 26px;
+    display: block;
+    margin-bottom: 6px;
+}
+.scan-duo .scan-box .scan-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+    display: block;
+    margin-bottom: 3px;
+}
+.scan-duo .scan-hint {
+    font-size: 11px;
+    line-height: 1.4;
+    flex-direction: column;
+}
+
 .scan-progress {
     margin-top: 10px;
 }
