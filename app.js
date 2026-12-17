@@ -151,7 +151,6 @@
         state.recognizedBookId = '';
         state.recognizedBookFilled = false;
         $('#modal-cover').value = '';
-        $('#modal-cover-barcode').value = '';
         $('#modal-cover-preview').style.display = 'none';
         $('#modal-progress').style.display = 'none';
         $('#modal-result').style.display = 'none';
@@ -453,7 +452,6 @@
         // 识别状态重置
         state.recognizedBookId = '';
         $('#col-cover').value = '';
-        $('#col-cover-barcode').value = '';
         $('#col-cover-preview').style.display = 'none';
         $('#col-progress').style.display = 'none';
         $('#col-result').style.display = 'none';
@@ -622,6 +620,23 @@
                 } else {
                     authorInput.value = ocrAuthor || '';
                 }
+
+                // 不在本地知识库 → 联网按书名补全作者/分类（无论封面还是ISBN都联网）
+                let netBook = null;
+                if (!book) {
+                    progText.textContent = '正在联网查询「' + best + '」…';
+                    try {
+                        netBook = await window.ISBN.searchTitle(best);
+                    } catch (e) { netBook = null; }
+                    if (netBook) {
+                        titleInput.value = netBook.title;
+                        if (!authorInput.value) authorInput.value = netBook.author || '';
+                        if (netBook.category) catSelect.value = netBook.category;
+                        if (netBook.chars) charsInput.value = netBook.chars;
+                        state.recognizedBookFilled = true;
+                    }
+                }
+
                 // 去重复用藏书库
                 const existing = Store.findBookByTitleAuthor(titleInput.value.trim(), authorInput.value.trim());
                 if (existing) {
@@ -629,8 +644,10 @@
                     finalizeShow('📖', '识别到并命中藏书库《' + existing.title + '》，保存时复用原书目', 'ok');
                 } else if (book) {
                     finalizeShow('✅', '识别成功《' + book.title + '》，已自动补全作者/类型/字数', 'ok');
+                } else if (netBook) {
+                    finalizeShow('✅', '识别《' + netBook.title + '》并联网补全作者/分类', 'ok');
                 } else {
-                    finalizeShow('🔍', '识别到《' + best + '》，知识库暂无此书，请核对书名与作者', 'warn');
+                    finalizeShow('🔍', '识别到《' + best + '》，本地知识库暂无此书，请核对书名与作者', 'warn');
                 }
             } else {
                 finalizeShow('⚠️', '未能识别到书名，请换一张更清晰的封面或手动输入', 'warn');
@@ -642,12 +659,85 @@
     }
 
     // ============================================================
-    // 识别入口二：条形码（扫 ISBN → 联网查询，快+准）
+    // 识别入口二：条形码（摄像头实时扫 ISBN → 联网查询，快+准）
     // mode = 'record'（记录一本书）| 'collection'（录入藏书）
+    // 点击「扫条形码」→ 打开摄像头扫描窗 → 识别到 ISBN → 联网查
     // ============================================================
-    async function handleBarcodeScan(mode, e) {
-        const file = e.target.files && e.target.files[0];
-        if (!file) return;
+    let scanner = null; // { mode, reader, stream }
+
+    function openScanner(mode) {
+        scanner = { mode: mode, reader: null, stream: null };
+        const overlay = $('#scanner-overlay');
+        const title = $('#scanner-title');
+        overlay.classList.add('open');
+        title.textContent = (mode === 'record' ? '记录一本书' : '录入藏书') + ' · 扫条形码';
+        startCamera();
+    }
+
+    async function startCamera() {
+        const tip = $('#scanner-tip');
+        const video = $('#scanner-video');
+        tip.textContent = '正在启动摄像头…';
+        try {
+            const reader = new ZXing.BrowserMultiFormatReader();
+            const hints = new Map();
+            const formats = [
+                ZXing.BarcodeFormat.EAN_13,
+                ZXing.BarcodeFormat.EAN_8,
+                ZXing.BarcodeFormat.UPC_A,
+                ZXing.BarcodeFormat.UPC_E,
+            ];
+            formats.forEach((f) => hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, (hints.get(ZXing.DecodeHintType.POSSIBLE_FORMATS) || []).concat([f])));
+            reader.setOptions({ hints, tryHarder: true });
+
+            scanner.reader = reader;
+            // decodeFromVideoDevice(undefined) 默认后置摄像头
+            const result = await reader.decodeFromVideoDevice(undefined, video, (txt, err) => {
+                if (txt) {
+                    // 识别到条码 → 停用并处理
+                    reader.reset();
+                    stopCamera();
+                    const isbn = window.Recognition.normalizeIsbn(txt);
+                    if (isbn) {
+                        handleIsbn(scanner.mode, isbn);
+                    } else {
+                        $('#scanner-tip').textContent = '未识别到有效 ISBN，请对准条形码重试';
+                    }
+                }
+            });
+            scanner.stream = result; // 返回 MediaStream（部分实现）
+            // 确保拿到视频流以便关闭
+            if (video && video.srcObject) scanner.stream = video.srcObject;
+            tip.textContent = '将条形码对准取景框，自动识别';
+        } catch (e) {
+            console.error('摄像头启动失败:', e);
+            tip.textContent = '无法启动摄像头（可能被拒绝或需 HTTPS），可「手动输入 ISBN」';
+        }
+    }
+
+    function stopCamera() {
+        try {
+            if (scanner && scanner.reader) scanner.reader.reset();
+        } catch (e) {}
+        try {
+            if (scanner && scanner.stream && scanner.stream.getTracks) {
+                scanner.stream.getTracks().forEach((t) => t.stop());
+            }
+        } catch (e) {}
+        const video = $('#scanner-video');
+        if (video) video.srcObject = null;
+    }
+
+    function closeScanner() {
+        stopCamera();
+        scanner = null;
+        $('#scanner-overlay').classList.remove('open');
+    }
+
+    // ISBN 识别成功后：联网查询 → 填表
+    async function handleIsbn(mode, isbn) {
+        // 关闭扫描窗,回到对应表单弹窗
+        closeScanner();
         const pfx = mode === 'record' ? 'modal-' : 'col-';
         const progress = $('#' + pfx + 'progress');
         const bar = $('#' + pfx + 'progress-bar');
@@ -655,31 +745,18 @@
         const result = $('#' + pfx + 'result');
         const resultIcon = $('#' + pfx + 'result-icon');
         const resultText = $('#' + pfx + 'result-text');
-        const preview = $('#' + pfx + 'cover-preview');
         const isRecord = mode === 'record';
         const titleInput = $(isRecord ? '#modal-title-input' : '#col-title');
         const authorInput = $(isRecord ? '#modal-author' : '#col-author');
         const catSelect = $(isRecord ? '#modal-category' : '#col-category');
         const charsInput = $(isRecord ? '#modal-chars' : '#col-chars');
 
-        // 重置识别态
         state.recognizedBookId = '';
         state.recognizedBookFilled = false;
         result.style.display = 'none';
-
-        // 1) 压缩图片 → 预览
-        try {
-            state.coverDataUrl = await compressImage(file);
-            preview.src = state.coverDataUrl;
-            preview.style.display = 'block';
-        } catch (err) {
-            try { state.coverDataUrl = ''; } catch (e2) {}
-        }
-
-        // 2) 显示进度，开始扫描条形码
         progress.style.display = 'block';
         bar.style.width = '10%';
-        progText.textContent = '正在扫描条形码…';
+        progText.textContent = '已识别 ISBN ' + isbn + '，正在联网查询…';
 
         const finalizeShow = (icon, text, cls) => {
             resultIcon.textContent = icon;
@@ -690,32 +767,17 @@
         };
 
         try {
-            // ============ 扫描 ISBN 条形码 ============
-            bar.style.width = '50%';
-            const isbn = await window.Recognition.detectBarcode(file);
-            if (!isbn) {
-                finalizeShow('⚠️', '未能识别到条形码，请拍封底清晰条形码，或改用「拍封面」入口', 'warn');
-                return;
-            }
-
-            // 联网查询
-            progText.textContent = '条形码 ISBN ' + isbn + '，正在联网查询…';
             bar.style.width = '70%';
             let info = null;
-            try {
-                info = await window.ISBN.lookup(isbn);
-            } catch (e) {
-                info = null;
-            }
-
+            try { info = await window.ISBN.lookup(isbn); } catch (e) { info = null; }
             bar.style.width = '100%';
+
             if (info && info.title) {
                 titleInput.value = info.title;
                 authorInput.value = info.author || '';
                 if (info.category) catSelect.value = info.category;
                 if (info.chars) charsInput.value = info.chars;
                 state.recognizedBookFilled = true;
-                // 去重复用藏书库
                 const existing = Store.findBookByTitleAuthor(titleInput.value.trim(), authorInput.value.trim());
                 if (existing) {
                     state.recognizedBookId = existing.id;
@@ -724,14 +786,22 @@
                     finalizeShow('✅', '✓ 条码 ISBN ' + isbn + ' →《' + info.title + '》(' + info.source + ')，已补全作者/分类', 'ok');
                 }
             } else {
-                // ISBN 有效但未查到 → 提示用户
                 state.recognizedBookId = '';
                 finalizeShow('🔍', '✓ 已验证 ISBN ' + isbn + '，但联网未查到图书信息，可手动输入书名', 'warn');
             }
         } catch (err) {
-            console.error('条形码识别 error:', err);
-            finalizeShow('⚠️', '识别失败：' + ((err && err.message) || '未知错误') + '，可改用「拍封面」入口', 'err');
+            console.error('条形码查询 error:', err);
+            finalizeShow('⚠️', '查询失败：' + ((err && err.message) || '未知错误') + '，可手动输入', 'err');
         }
+    }
+
+    // 「手动输入 ISBN」：直接用输入的 ISBN 联网查询
+    async function handleManualIsbn(mode) {
+        const raw = prompt('输入图书 ISBN（13 位数字，封底条形码下方）：');
+        if (!raw) return;
+        const isbn = window.Recognition.normalizeIsbn(raw);
+        if (!isbn) { alert('ISBN 格式不正确，请输入 10 或 13 位数字。'); return; }
+        await handleIsbn(mode, isbn);
     }
 
     // 参与人 / 照片处理等事件绑定
@@ -755,19 +825,25 @@
         });
 
         // 封面识别（记录）：两个独立入口
-        //  拍封面 → OCR 文字识别
-        //  拍条形码 → ISBN 扫码 + 联网查询
+        //  拍封面 → OCR 文字识别 + 联网补全
+        //  扫条形码 → 摄像头实时扫描 + 联网查询
         $('#modal-cover').addEventListener('change', (e) => handleOcrScan('record', e));
-        $('#modal-cover-barcode').addEventListener('change', (e) => handleBarcodeScan('record', e));
+        $('#modal-scan-barcode').addEventListener('click', () => openScanner('record'));
 
         // 藏书 modal：打开 + 封面识别 + 保存
         $('#open-collection').addEventListener('click', openCollectionModal);
         $('#col-cover').addEventListener('change', (e) => handleOcrScan('collection', e));
-        $('#col-cover-barcode').addEventListener('change', (e) => handleBarcodeScan('collection', e));
+        $('#col-scan-barcode').addEventListener('click', () => openScanner('collection'));
         $('#col-cancel').addEventListener('click', hideColModal);
         $('#col-cancel2').addEventListener('click', hideColModal);
         $('#col-save').addEventListener('click', submitCollection);
         $('#col-modal').addEventListener('click', (e) => { if (e.target === e.currentTarget) hideColModal(); });
+
+        // 条形码扫描窗：关闭 / 手动输入
+        $('#scanner-close').addEventListener('click', closeScanner);
+        $('#scanner-manual').addEventListener('click', () => {
+            if (scanner) handleManualIsbn(scanner.mode);
+        });
 
         // 书单库搜索
         $('#bs-search').addEventListener('input', (e) => { state.bsSearch = e.target.value; renderBooklist(); });
