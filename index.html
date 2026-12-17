@@ -124,11 +124,21 @@
                 <button class="modal-close" id="modal-cancel">×</button>
             </div>
             <div class="modal-body">
-                <!-- 拍照识别区 -->
-                <label class="f-label">📷 封面识别（推荐）</label>
-                <div class="scan-box" id="modal-scan">
-                    <input type="file" id="modal-cover" accept="image/*" capture="environment" />
-                    <div class="scan-hint" id="modal-scan-hint">拍照/选图：拍封底条形码最快最准，拍封面则用文字识别</div>
+                <!-- 拍照识别区：封面OCR + 条形码，双入口 -->
+                <label class="f-label">📷 识别图书</label>
+                <div class="scan-duo">
+                    <div class="scan-box" id="modal-scan-ocr">
+                        <input type="file" id="modal-cover" accept="image/*" capture="environment" />
+                        <span class="scan-emoji">📖</span>
+                        <span class="scan-title">拍封面</span>
+                        <div class="scan-hint">文字识别书名作者</div>
+                    </div>
+                    <div class="scan-box" id="modal-scan-barcode">
+                        <input type="file" id="modal-cover-barcode" accept="image/*" capture="environment" />
+                        <span class="scan-emoji">🔢</span>
+                        <span class="scan-title">拍条形码</span>
+                        <div class="scan-hint">ISBN 秒出书名（需联网）</div>
+                    </div>
                 </div>
                 <img id="modal-cover-preview" class="cover-preview" style="display:none" alt="封面预览"/>
                 <div class="scan-progress" id="modal-progress" style="display:none">
@@ -204,11 +214,21 @@
                 <button class="modal-close" id="col-cancel">×</button>
             </div>
             <div class="modal-body">
-                <!-- 拍照识别区 -->
-                <label class="f-label">📷 封面识别（推荐）</label>
-                <div class="scan-box" id="col-scan">
-                    <input type="file" id="col-cover" accept="image/*" capture="environment" />
-                    <div class="scan-hint" id="col-scan-hint">拍照/选图：拍封底条形码最快最准，拍封面则用文字识别</div>
+                <!-- 拍照识别区：封面OCR + 条形码，双入口 -->
+                <label class="f-label">📷 识别图书</label>
+                <div class="scan-duo">
+                    <div class="scan-box" id="col-scan-ocr">
+                        <input type="file" id="col-cover" accept="image/*" capture="environment" />
+                        <span class="scan-emoji">📖</span>
+                        <span class="scan-title">拍封面</span>
+                        <div class="scan-hint">文字识别书名作者</div>
+                    </div>
+                    <div class="scan-box" id="col-scan-barcode">
+                        <input type="file" id="col-cover-barcode" accept="image/*" capture="environment" />
+                        <span class="scan-emoji">🔢</span>
+                        <span class="scan-title">拍条形码</span>
+                        <div class="scan-hint">ISBN 秒出书名（需联网）</div>
+                    </div>
                 </div>
                 <img id="col-cover-preview" class="cover-preview" style="display:none" alt="封面预览"/>
                 <div class="scan-progress" id="col-progress" style="display:none">
