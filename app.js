@@ -151,10 +151,10 @@
         state.recognizedBookId = '';
         state.recognizedBookFilled = false;
         $('#modal-cover').value = '';
+        $('#modal-cover-barcode').value = '';
         $('#modal-cover-preview').style.display = 'none';
         $('#modal-progress').style.display = 'none';
         $('#modal-result').style.display = 'none';
-        $('#modal-scan-hint').textContent = '拍照/选图：拍封底条形码最快最准，拍封面则用文字识别';
 
         showModal();
     }
@@ -453,10 +453,10 @@
         // 识别状态重置
         state.recognizedBookId = '';
         $('#col-cover').value = '';
+        $('#col-cover-barcode').value = '';
         $('#col-cover-preview').style.display = 'none';
         $('#col-progress').style.display = 'none';
         $('#col-result').style.display = 'none';
-        $('#col-scan-hint').textContent = '拍照/选图：拍封底条形码最快最准，拍封面则用文字识别';
         showColModal();
     }
 
@@ -552,9 +552,11 @@
         });
     }
 
-    // 统一处理拍照/选图 → OCR 识别书名 → 补全作者/类型/字数 → 去重藏书库
+    // ============================================================
+    // 识别入口一：封面 OCR（纯文字识别，无需联网）
     // mode = 'record'（记录一本书）| 'collection'（录入藏书）
-    async function handleCoverScan(mode, e) {
+    // ============================================================
+    async function handleOcrScan(mode, e) {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
         const pfx = mode === 'record' ? 'modal-' : 'col-';
@@ -600,87 +602,135 @@
         };
 
         try {
-            // ============ 1) 条码优先：扫 ISBN 条形码（快+准） ============
-            progText.textContent = '正在识别条形码…';
-            const isbn = await window.Recognition.detectBarcode(file);
-            let filled = false;
-            let isbnSource = '';
-            if (isbn) {
-                // 存入表单（可为后续展示）
-                // 联网查 ISBN → 书名/作者/分类
-                progText.textContent = '正在联网查询图书信息…';
-                try {
-                    const info = await window.ISBN.lookup(isbn);
-                    if (info && info.title) {
-                        titleInput.value = info.title;
-                        authorInput.value = info.author || '';
-                        if (info.category) catSelect.value = info.category;
-                        if (info.chars) charsInput.value = info.chars;
-                        state.recognizedBookFilled = true;
-                        filled = true;
-                        // 去重复用藏书库
-                        const existing = Store.findBookByTitleAuthor(titleInput.value.trim(), authorInput.value.trim());
-                        if (existing) {
-                            state.recognizedBookId = existing.id;
-                            finalizeShow('📖', '✓ 条码命中《' + existing.title + '》，保存时复用原书目', 'ok');
-                        } else {
-                            finalizeShow('✅', '✓ 条码识别成功《' + info.title + '》(' + info.source + ')，已补全作者/分类', 'ok');
-                        }
-                    } else {
-                        // ISBN 有效但未查到 → 暂存 isbn 供通用处理
-                        state.recognizedBookId = '';
-                        // 仍给用户 ISBN 提示
-                        finalizeShow('🔍', '✓ 已识别条形码 ISBN ' + isbn + '，但未查到图书信息，可手动输入', 'warn');
-                        filled = true; // 至少让用户知道条码识别成功
-                        isbnSource = isbn;
-                    }
-                } catch (e) {
-                    finalizeShow('🔍', '✓ 已识别条形码 ISBN ' + isbn + '，联网查询失败，可手动输入', 'warn');
-                    isbnSource = isbn;
+            // ============ 封面 OCR 识别书名/作者 ============
+            const res = await window.Recognition.recognize(file, (ppct) => {
+                bar.style.width = ppct + '%';
+                progText.textContent = (ppct < 5 ? '正在加载识别引擎…' : '正在识别封面 ' + ppct + '%');
+            });
+
+            const best = (res.best || '').trim();
+            const book = res.book || null;
+            const ocrAuthor = (res.author || '').trim();
+
+            if (best) {
+                titleInput.value = book ? book.title : best;
+                if (book) {
+                    authorInput.value = book.author || '';
+                    if (book.category) catSelect.value = book.category;
+                    if (book.chars) charsInput.value = book.chars;
+                    state.recognizedBookFilled = true;
+                } else {
+                    authorInput.value = ocrAuthor || '';
                 }
-            }
-
-            // ============ 2) OCR 兜底：条码未识别到或未成功填充 ============
-            if (!filled) {
-                const res = await window.Recognition.recognize(file, (ppct) => {
-                    bar.style.width = ppct + '%';
-                    progText.textContent = (ppct < 5 ? '正在加载识别引擎…' : '正在识别封面 ' + ppct + '%');
-                });
-
-                const best = (res.best || '').trim();
-                const book = res.book || null;
-                const ocrAuthor = (res.author || '').trim();
-
-                const fillFromOcr = () => {
-                    if (best) {
-                        titleInput.value = book ? book.title : best;
-                        if (book) {
-                            authorInput.value = book.author || '';
-                            if (book.category) catSelect.value = book.category;
-                            if (book.chars) charsInput.value = book.chars;
-                            state.recognizedBookFilled = true;
-                        } else {
-                            authorInput.value = ocrAuthor || '';
-                        }
-                        // 去重复用藏书库
-                        const existing = Store.findBookByTitleAuthor(titleInput.value.trim(), authorInput.value.trim());
-                        if (existing) {
-                            state.recognizedBookId = existing.id;
-                            finalizeShow('📖', '识别到并命中藏书库《' + existing.title + '》，保存时复用原书目', 'ok');
-                        } else if (book) {
-                            finalizeShow('✅', '识别成功《' + book.title + '》，已自动补全作者/类型/字数', 'ok');
-                        } else {
-                            finalizeShow('🔍', '识别到《' + best + '》，知识库暂无此书，请核对书名与作者', 'warn');
-                        }
-                    } else {
-                        finalizeShow('⚠️', '未能识别到书名，请换一张更清晰的封面或手动输入', 'warn');
-                    }
-                };
-                fillFromOcr();
+                // 去重复用藏书库
+                const existing = Store.findBookByTitleAuthor(titleInput.value.trim(), authorInput.value.trim());
+                if (existing) {
+                    state.recognizedBookId = existing.id;
+                    finalizeShow('📖', '识别到并命中藏书库《' + existing.title + '》，保存时复用原书目', 'ok');
+                } else if (book) {
+                    finalizeShow('✅', '识别成功《' + book.title + '》，已自动补全作者/类型/字数', 'ok');
+                } else {
+                    finalizeShow('🔍', '识别到《' + best + '》，知识库暂无此书，请核对书名与作者', 'warn');
+                }
+            } else {
+                finalizeShow('⚠️', '未能识别到书名，请换一张更清晰的封面或手动输入', 'warn');
             }
         } catch (err) {
-            console.error('识别 error:', err);
+            console.error('封面识别 error:', err);
             finalizeShow('⚠️', '识别失败：' + ((err && err.message) || '未知错误') + '，可手动输入', 'err');
+        }
+    }
+
+    // ============================================================
+    // 识别入口二：条形码（扫 ISBN → 联网查询，快+准）
+    // mode = 'record'（记录一本书）| 'collection'（录入藏书）
+    // ============================================================
+    async function handleBarcodeScan(mode, e) {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const pfx = mode === 'record' ? 'modal-' : 'col-';
+        const progress = $('#' + pfx + 'progress');
+        const bar = $('#' + pfx + 'progress-bar');
+        const progText = $('#' + pfx + 'progress-text');
+        const result = $('#' + pfx + 'result');
+        const resultIcon = $('#' + pfx + 'result-icon');
+        const resultText = $('#' + pfx + 'result-text');
+        const preview = $('#' + pfx + 'cover-preview');
+        const isRecord = mode === 'record';
+        const titleInput = $(isRecord ? '#modal-title-input' : '#col-title');
+        const authorInput = $(isRecord ? '#modal-author' : '#col-author');
+        const catSelect = $(isRecord ? '#modal-category' : '#col-category');
+        const charsInput = $(isRecord ? '#modal-chars' : '#col-chars');
+
+        // 重置识别态
+        state.recognizedBookId = '';
+        state.recognizedBookFilled = false;
+        result.style.display = 'none';
+
+        // 1) 压缩图片 → 预览
+        try {
+            state.coverDataUrl = await compressImage(file);
+            preview.src = state.coverDataUrl;
+            preview.style.display = 'block';
+        } catch (err) {
+            try { state.coverDataUrl = ''; } catch (e2) {}
+        }
+
+        // 2) 显示进度，开始扫描条形码
+        progress.style.display = 'block';
+        bar.style.width = '10%';
+        progText.textContent = '正在扫描条形码…';
+
+        const finalizeShow = (icon, text, cls) => {
+            resultIcon.textContent = icon;
+            resultText.textContent = text;
+            result.className = 'scan-result ' + (cls || '');
+            result.style.display = 'block';
+            progress.style.display = 'none';
+        };
+
+        try {
+            // ============ 扫描 ISBN 条形码 ============
+            bar.style.width = '50%';
+            const isbn = await window.Recognition.detectBarcode(file);
+            if (!isbn) {
+                finalizeShow('⚠️', '未能识别到条形码，请拍封底清晰条形码，或改用「拍封面」入口', 'warn');
+                return;
+            }
+
+            // 联网查询
+            progText.textContent = '条形码 ISBN ' + isbn + '，正在联网查询…';
+            bar.style.width = '70%';
+            let info = null;
+            try {
+                info = await window.ISBN.lookup(isbn);
+            } catch (e) {
+                info = null;
+            }
+
+            bar.style.width = '100%';
+            if (info && info.title) {
+                titleInput.value = info.title;
+                authorInput.value = info.author || '';
+                if (info.category) catSelect.value = info.category;
+                if (info.chars) charsInput.value = info.chars;
+                state.recognizedBookFilled = true;
+                // 去重复用藏书库
+                const existing = Store.findBookByTitleAuthor(titleInput.value.trim(), authorInput.value.trim());
+                if (existing) {
+                    state.recognizedBookId = existing.id;
+                    finalizeShow('📖', '✓ 条码命中《' + existing.title + '》，保存时复用原书目', 'ok');
+                } else {
+                    finalizeShow('✅', '✓ 条码 ISBN ' + isbn + ' →《' + info.title + '》(' + info.source + ')，已补全作者/分类', 'ok');
+                }
+            } else {
+                // ISBN 有效但未查到 → 提示用户
+                state.recognizedBookId = '';
+                finalizeShow('🔍', '✓ 已验证 ISBN ' + isbn + '，但联网未查到图书信息，可手动输入书名', 'warn');
+            }
+        } catch (err) {
+            console.error('条形码识别 error:', err);
+            finalizeShow('⚠️', '识别失败：' + ((err && err.message) || '未知错误') + '，可改用「拍封面」入口', 'err');
         }
     }
 
@@ -704,12 +754,16 @@
             renderMembersByReadType(b.dataset.t);
         });
 
-        // 封面识别（记录）：拍照 → OCR 识别书名 → 补全作者/类型/字数 → 去重藏书库
-        $('#modal-cover').addEventListener('change', (e) => handleCoverScan('record', e));
+        // 封面识别（记录）：两个独立入口
+        //  拍封面 → OCR 文字识别
+        //  拍条形码 → ISBN 扫码 + 联网查询
+        $('#modal-cover').addEventListener('change', (e) => handleOcrScan('record', e));
+        $('#modal-cover-barcode').addEventListener('change', (e) => handleBarcodeScan('record', e));
 
         // 藏书 modal：打开 + 封面识别 + 保存
         $('#open-collection').addEventListener('click', openCollectionModal);
-        $('#col-cover').addEventListener('change', (e) => handleCoverScan('collection', e));
+        $('#col-cover').addEventListener('change', (e) => handleOcrScan('collection', e));
+        $('#col-cover-barcode').addEventListener('change', (e) => handleBarcodeScan('collection', e));
         $('#col-cancel').addEventListener('click', hideColModal);
         $('#col-cancel2').addEventListener('click', hideColModal);
         $('#col-save').addEventListener('click', submitCollection);
