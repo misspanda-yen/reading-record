@@ -3,7 +3,7 @@
 // 依赖：
 //   - web/tesseract/tesseract.min.js   （全局 Tesseract）
 //   - web/books.js                     （window.BookDB）
-// 用途：拍照/上传封面 → OCR 识别书名 → 匹配 BookDB 补全作者/类型/字数
+// 用途：拍照/上传封面 → 预处理增强 → OCR 识别书名/作者 → 匹配 BookDB 补全类型/字数
 // 暴露：window.Recognition  { recognize(file, onProgress), OCR_BASE }
 // ============================================================
 
@@ -34,9 +34,111 @@ window.Recognition = (function () {
         return workerPromise;
     }
 
+    // ------------------------------------------------------------
+    // 图像预处理：灰度化 + 直方图对比度增强 + 放大
+    // 目的：改善小字、低对比、彩色渐变封面的 OCR 原始识别率。
+    // 返回 canvas（可直接交给 Tesseract）。
+    // ------------------------------------------------------------
+    function loadImage(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = () => reject(new Error('图片加载失败'));
+                img.src = e.target.result;
+            };
+            reader.onerror = () => reject(new Error('读取图片失败'));
+            reader.readAsDataURL(file);
+        });
+    }
+
+    function preprocess(file) {
+        return loadImage(file).then((img) => {
+            // 放大至长边 1600，提升小字分辨率
+            const MAX = 1600;
+            let w = img.width, h = img.height;
+            const longSide = Math.max(w, h);
+            if (longSide > MAX || longSide < 800) {
+                const scale = MAX / longSide;
+                w = Math.round(w * Math.min(scale, 1) || w);
+                h = Math.round(h * Math.min(scale, 1) || h);
+                if (scale > 1) { w = Math.round(img.width * scale); h = Math.round(img.height * scale); }
+                else { w = img.width; h = img.height; }
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+
+            // 灰度化 + 直方图线性对比度增强
+            const imageData = ctx.getImageData(0, 0, w, h);
+            const d = imageData.data;
+            const n = d.length;
+            const gray = new Uint8ClampedArray(w * h);
+            let min = 255, max = 0;
+            for (let i = 0, p = 0; i < n; i += 4, p++) {
+                // 加权灰度（感知亮度）
+                const g = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) | 0;
+                gray[p] = g;
+                if (g < min) min = g;
+                if (g > max) max = g;
+            }
+            // 线性拉伸到 [0,255]（保留少量边界防噪）
+            const lo = min, hi = max;
+            const range = (hi - lo) || 1;
+            // 写回 rgb 同值灰度，并做对比度拉伸
+            for (let p = 0, i = 0; p < gray.length; p++, i += 4) {
+                let v = ((gray[p] - lo) * 255 / range);
+                v = v < 0 ? 0 : (v > 255 ? 255 : v);
+                d[i] = d[i + 1] = d[i + 2] = v;
+                // alpha 保留
+            }
+            ctx.putImageData(imageData, 0, 0);
+
+            return canvas;
+        });
+    }
+
+    // ------------------------------------------------------------
+    // 作者行识别：从文本行中找出"作者/著/编/译/绘/文/图"等信息行
+    // 返回最可能的作者字符串（清洗后）。
+    // ------------------------------------------------------------
+    function extractAuthorName(text) {
+        if (!text) return '';
+        const lines = text.split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter((l) => l.length >= 1 && l.length <= 60);
+
+        let best = '';
+        for (const line of lines) {
+            // 含作者标志词
+            if (/作者|原著|改写|编著|原著|译|著|编|绘|文|图/.test(line)) {
+                const t = line
+                    // 去掉标志词本身及前后冗余
+                    .replace(/^(作者|原著|编著|译者|绘图|插图|文字|编绘|主编|著|译|绘|编|文|图)\s*[:：]?\s*/g, '')
+                    .replace(/\s*(作者|著|编著|译|绘|插画|文|图)\s*$/g, '')
+                    .replace(/^[\s·,，。、:：\-—【】\[\]()（）]+|[\s·,，。、:：\-—【】\[\]()（）]+$/g, '')
+                    .trim();
+                // 纯中文/含分隔符的作者名，且不为纯数字/英文长串
+                if (t && t.length >= 2 && t.length <= 30 && !/^\d+$/.test(t) &&
+                    !/^(第|卷一|册|系列|全|注音|拼音|双语|精装|彩图|立体|洞洞).*$/s.test(t)) {
+                    // 不能是明显书名（含"的/记/经/传/故事"等且超过淡记号时尤其像书名）
+                    if (!/(出版社|公司|集团|出版|ISBN|书号|定价|¥|￥)/.test(t)) {
+                        best = t;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    // ------------------------------------------------------------
     // 从 OCR 文本中提取书名候选
     // 策略：按行拆分，去除明显非书名行（作者行/版权行/出版社/英文/数字），
     //       优先取最长且含汉字的行作为书名。
+    // ------------------------------------------------------------
     function extractCandidates(text) {
         if (!text) return [];
         const lines = text.split(/\r?\n/)
@@ -60,29 +162,69 @@ window.Recognition = (function () {
         return candidates;
     }
 
-    // 识别主流程：file(图片) → { text, candidates, best, book }
-    //  best  = 最可能是书名的字符串
-    //  book  = 知识库匹配结果（匹配到则含作者/类型/字数，否则 title=best 其余为空）
+    // 评分书名候选：长度 + 汉字占比 + 位置（靠近顶部更可能是主标题）
+    function scoreCandidate(c, index) {
+        const hasCn = /[\u4e00-\u9fa5]/.test(c);
+        if (!hasCn) return -1;
+        // 位置越靠前权重越高
+        return c.length * 10 + (10 - Math.min(index, 10));
+    }
+
+    // 选择最可能是书名的候选
+    function pickBest(candidates) {
+        let best = '', bestScore = -1;
+        candidates.forEach((c, i) => {
+            const s = scoreCandidate(c, i);
+            if (s > bestScore) { bestScore = s; best = c; }
+        });
+        if (!best && candidates[0]) best = candidates[0];
+        return best;
+    }
+
+    // ------------------------------------------------------------
+    // 识别主流程：file(图片) → { text, candidates, best, author, book }
+    //  - 图像预处理 → 主识别 PSM3(AUTO) → 若无汉字补 PSM6(SINGLE_BLOCK) 汇总
+    //  - best   = 最可能是书名的字符串
+    //  - author = 从文本中提取的作者名
+    //  - book   = 知识库匹配结果（匹配到则含作者/类型/字数，否则 title=best 其余为空）
+    // ------------------------------------------------------------
+    async function _recognizeOnce(worker, image, psm) {
+        // 设置页分割模式；tesseract.js v4 用字符串 '3'/'6'
+        try { await worker.setParameters({ tessedit_pageseg_mode: String(psm) }); } catch (e) { /* ignore */ }
+        const { data } = await worker.recognize(image);
+        return (data && data.text) ? data.text : '';
+    }
+
     async function recognize(file, onProgress) {
         const worker = await getWorker(onProgress);
-        const { data } = await worker.recognize(file);
-        const text = data && data.text ? data.text : '';
+
+        // 1) 图像预处理增强
+        let image;
+        try { image = await preprocess(file); } catch (e) { image = file; }
+
+        // 2) 主识别 PSM3(AUTO)
+        let text = '';
+        try { text = await _recognizeOnce(worker, image, 3); } catch (e) { /* ignore */ }
+
+        // 3) 若主识别几乎无汉字，补一次 PSM6(SINGLE_BLOCK) 提高召回，二者合并
+        const hasCn = /[\u4e00-\u9fa5]/.test(text);
+        if (!hasCn) {
+            try {
+                const t2 = await _recognizeOnce(worker, image, 6);
+                if (t2 && (/[\u4e00-\u9fa5]/.test(t2))) text = text + '\n' + t2;
+            } catch (e) { /* ignore */ }
+        }
 
         const candidates = extractCandidates(text);
-        // 候选里挑最长含汉字的作为主书名
-        let best = '';
-        candidates.forEach((c) => {
-            const hasCn = /[\u4e00-\u9fa5]/.test(c);
-            if (hasCn && c.length > best.length) best = c;
-        });
-        if (!best) best = candidates[0] || '';
+        const best = pickBest(candidates);
+        const author = extractAuthorName(text);
 
         // 知识库补全
         let book = null;
         if (best) {
             book = window.BookDB ? window.BookDB.lookup(best) : null;
         }
-        return { text, candidates, best, book };
+        return { text, candidates, best, author, book };
     }
 
     // 重置 worker（如需重新初始化）
