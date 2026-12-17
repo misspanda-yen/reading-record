@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="theme-color" content="#d96b3f" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<title>亲子阅读记录</title>
+<link rel="manifest" href="manifest.json" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div id="app">
+    <!-- 头部 -->
+    <header class="app-header">
+        <div class="brand">
+            <div class="brand-mark">📖</div>
+            <div>
+                <div class="brand-title">亲子阅读记录</div>
+                <div class="brand-sub">孩子的阅读成长看板</div>
+            </div>
+        </div>
+    </header>
+
+    <!-- 内容区 -->
+    <main class="content">
+
+        <!-- ===== 记录页 ===== -->
+        <section class="page-panel active" id="page-record">
+            <div class="hero">
+                <div class="hero-title">记录一本书，留住共读时光 🌱</div>
+                <div class="hero-desc">选书 / 拍照识别 → 选阅读类型 → 勾选参与人 → 保存。</div>
+                <button class="btn-primary" id="open-record">＋ 记录一本书</button>
+            </div>
+            <div class="section">
+                <div class="section-head">
+                    <div class="section-title">最近阅读</div>
+                    <div class="section-hint">共 <span id="record-count">0</span> 条记录</div>
+                </div>
+                <div class="book-list" id="record-list"></div>
+            </div>
+        </section>
+
+        <!-- ===== 统计页 ===== -->
+        <section class="page-panel" id="page-stats">
+            <div class="section-head">
+                <div class="section-title">阅读统计</div>
+                <div class="section-hint">月 / 季 / 年 · 环比</div>
+            </div>
+            <div id="stats-content"></div>
+        </section>
+
+        <!-- ===== 书单库 ===== -->
+        <section class="page-panel" id="page-booklist">
+            <div class="section-head">
+                <div class="section-title">书单库</div>
+                <div class="section-hint">查询读过书目信息</div>
+            </div>
+            <div class="search-bar">
+                <input id="bs-search" type="text" placeholder="搜索书名 / 作者…" />
+            </div>
+            <div class="book-list" id="booklist-list"></div>
+        </section>
+
+        <!-- ===== 藏书库 ===== -->
+        <section class="page-panel" id="page-collection">
+            <div class="hero">
+                <div class="hero-title">藏书库 · 清点家里有什么书 📚</div>
+                <div class="hero-desc">登记全部藏书（含未读），分析购书倾向。</div>
+                <button class="btn-primary" id="open-collection">＋ 录入藏书</button>
+            </div>
+            <div id="collection-content"></div>
+        </section>
+
+        <!-- ===== 我的 ===== -->
+        <section class="page-panel" id="page-mine">
+            <div class="section-head">
+                <div class="section-title">我的</div>
+                <div class="section-hint">参与人员管理</div>
+            </div>
+            <div class="section">
+                <div class="section-head">
+                    <div class="section-title">参与人员</div>
+                    <button class="btn-mini" id="mine-add">＋ 新增</button>
+                </div>
+                <div class="member-grid" id="mine-members"></div>
+            </div>
+            <div class="section">
+                <div class="data-note" id="mine-data-note"></div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- 底部 Tab 栏 -->
+    <nav class="tabbar">
+        <button class="tabbar-item active" data-tab="record">
+            <span class="tab-icon">📒</span><span class="tab-label">记录</span>
+        </button>
+        <button class="tabbar-item" data-tab="stats">
+            <span class="tab-icon">📊</span><span class="tab-label">统计</span>
+        </button>
+        <button class="tabbar-item" data-tab="booklist">
+            <span class="tab-icon">📚</span><span class="tab-label">书单库</span>
+        </button>
+        <button class="tabbar-item" data-tab="collection">
+            <span class="tab-icon">🗄️</span><span class="tab-label">藏书库</span>
+        </button>
+        <button class="tabbar-item" data-tab="mine">
+            <span class="tab-icon">👤</span><span class="tab-label">我的</span>
+        </button>
+    </nav>
+
+    <!-- ===== 记录一本书 Modal ===== -->
+    <div class="modal-overlay" id="modal-overlay">
+        <div class="modal">
+            <div class="modal-head">
+                <div class="modal-title" id="modal-title">记录一本书</div>
+                <button class="modal-close" id="modal-cancel">×</button>
+            </div>
+            <div class="modal-body">
+                <label class="f-label">选择书目（藏书库）</label>
+                <select id="modal-book"></select>
+
+                <div class="or-divider">— 或手动新建书目 —</div>
+
+                <label class="f-label">书名 *</label>
+                <input id="modal-title-input" type="text" placeholder="输入书名" />
+                <label class="f-label">作者</label>
+                <input id="modal-author" type="text" placeholder="输入作者" />
+                <div class="f-row">
+                    <div class="f-col">
+                        <label class="f-label">类型</label>
+                        <select id="modal-category">
+                            <option>绘本图画书</option>
+                            <option>科普百科</option>
+                            <option>童话故事</option>
+                            <option>儿童文学</option>
+                            <option>数学思维</option>
+                            <option>国学经典</option>
+                            <option>英语启蒙</option>
+                            <option>习惯与品格</option>
+                            <option>未分类</option>
+                        </select>
+                    </div>
+                    <div class="f-col">
+                        <label class="f-label">字数</label>
+                        <input id="modal-chars" type="number" placeholder="如 80000" />
+                    </div>
+                </div>
+
+                <label class="f-label">封面（可选）</label>
+                <input id="modal-cover" type="file" accept="image/*" />
+                <img id="modal-cover-preview" class="cover-preview" style="display:none" alt="封面预览"/>
+
+                <label class="f-label">阅读类型</label>
+                <div class="seg-group" id="modal-readtype"></div>
+
+                <label class="f-label">参与人员（可多选）</label>
+                <div class="chk-wrap" id="modal-members"></div>
+
+                <div class="f-row">
+                    <div class="f-col">
+                        <label class="f-label">阅读日期</label>
+                        <input id="modal-date" type="date" />
+                    </div>
+                    <div class="f-col">
+                        <label class="f-label">阅读次数</label>
+                        <input id="modal-count" type="number" value="1" min="1" />
+                    </div>
+                </div>
+
+                <label class="f-label">心得 / 笔记（可选）</label>
+                <textarea id="modal-note" placeholder="写点感想…"></textarea>
+            </div>
+            <div class="modal-foot">
+                <button class="btn-ghost" id="modal-cancel2">取消</button>
+                <button class="btn-primary" id="modal-save">保存记录</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 录入藏书 Modal ===== -->
+    <div class="modal-overlay col" id="col-modal">
+        <div class="modal">
+            <div class="modal-head">
+                <div class="modal-title">录入藏书</div>
+                <button class="modal-close" id="col-cancel">×</button>
+            </div>
+            <div class="modal-body">
+                <label class="f-label">书名 *</label>
+                <input id="col-title" type="text" placeholder="输入书名" />
+                <label class="f-label">作者</label>
+                <input id="col-author" type="text" placeholder="输入作者" />
+                <div class="f-row">
+                    <div class="f-col">
+                        <label class="f-label">类型</label>
+                        <select id="col-category">
+                            <option>绘本图画书</option>
+                            <option>科普百科</option>
+                            <option>童话故事</option>
+                            <option>儿童文学</option>
+                            <option>数学思维</option>
+                            <option>国学经典</option>
+                            <option>英语启蒙</option>
+                            <option>习惯与品格</option>
+                            <option>未分类</option>
+                        </select>
+                    </div>
+                    <div class="f-col">
+                        <label class="f-label">字数</label>
+                        <input id="col-chars" type="number" placeholder="如 80000" />
+                    </div>
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button class="btn-ghost" id="col-cancel2">取消</button>
+                <button class="btn-primary" id="col-save">保存藏书</button>
+            </div>
+        </div>
+    </div>
+
+    <footer class="app-footer">
+        亲子阅读记录 · H5 版 v1.0<br/>
+        当前为本地存储演示版，数据保存在本机浏览器。<br/>
+        接入云服务后可与小程序等端互通。
+    </footer>
+</div>
+
+<script src="store.js"></script>
+<script src="stats.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
