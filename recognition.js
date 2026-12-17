@@ -102,6 +102,43 @@ window.Recognition = (function () {
     }
 
     // ------------------------------------------------------------
+    // 条形码识别：从图片中解码 EAN-13 / ISBN 条形码
+    // 返回 ISBN 字符串（已清洗），未检测到返回 ''
+    // 依赖：window.ZXing（web/zxing.min.js，UMD 全局）
+    // ------------------------------------------------------------
+    async function detectBarcode(file) {
+        if (!file) return '';
+        try {
+            // 用浏览器版多格式解码器，从图片 DOM 直接解码
+            const img = await loadImage(file);
+            const reader = new ZXing.BrowserMultiFormatReader();
+            // 限制到一维码（含 EAN-13 / EAN-8 / UPC），更快更准
+            const hints = new Map();
+            const formats = [
+                ZXing.BarcodeFormat.EAN_13,
+                ZXing.BarcodeFormat.EAN_8,
+                ZXing.BarcodeFormat.UPC_A,
+                ZXing.BarcodeFormat.UPC_E,
+            ];
+            formats.forEach((f) => hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, (hints.get(ZXing.DecodeHintType.POSSIBLE_FORMATS) || []).concat([f])));
+            reader.setOptions({ hints, tryHarder: true });
+
+            // decodeFromCanvasOrImage 接收 img 或 canvas
+            const result = await reader.decodeFromImageElement(img);
+            return result && result.getText ? normalizeIsbn(result.getText()) : '';
+        } catch (e) {
+            // 未检测到条码 / 解码失败 → 返回空
+            return '';
+        }
+    }
+
+    // ISBN 清洗：仅保留数字，兼容 10/13 位
+    function normalizeIsbn(raw) {
+        const s = String(raw || '').replace(/[^0-9Xx]/g, '').toUpperCase();
+        return (s.length === 10 || s.length === 13) ? s : '';
+    }
+
+    // ------------------------------------------------------------
     // 作者行识别：从文本行中找出"作者/著/编/译/绘/文/图"等信息行
     // 返回最可能的作者字符串（清洗后）。
     // ------------------------------------------------------------
@@ -235,5 +272,5 @@ window.Recognition = (function () {
         }
     }
 
-    return { recognize, terminate, OCR_BASE };
+    return { recognize, detectBarcode, normalizeIsbn, terminate, OCR_BASE };
 })();
