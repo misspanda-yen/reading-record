@@ -65,8 +65,9 @@ window.Recognition = (function () {
 
     function preprocess(file) {
         return loadImage(file).then((img) => {
-            // 放大/缩小至长边 1200。原 1600 在手机上处理高清照片易内存超限卡死，1200 对书名识别足够。
-            const MAX = 1200;
+            // 长边 1600：兼顾清晰度与手机内存。书名若太小会看不清，
+            // 之前降 1200 虽省内存但伤到小标题，取回 1600 并靠识别策略兜底。
+            const MAX = 1600;
             let scale = MAX / Math.max(img.width, img.height);
             if (scale > 1) scale = 1; // 小图不放大，避免失真与拖慢
             const w = Math.round(img.width * scale);
@@ -77,25 +78,47 @@ window.Recognition = (function () {
             const ctx = canvas.getContext('2d');
             ctx.drawImage(img, 0, 0, w, h);
 
-            // 灰度化 + 直方图线性对比度增强
+            // 灰度化 + 自适应对比度增强
             const imageData = ctx.getImageData(0, 0, w, h);
             const d = imageData.data;
             const n = d.length;
-            const gray = new Uint8ClampedArray(w * h);
-            let min = 255, max = 0;
+            const N = w * h;
+            const gray = new Uint8ClampedArray(N);
+            // 直方图统计（用于自适应增强，兼顾深色/低对比封面）
+            let hist = new Array(256).fill(0);
+            let sum = 0, sumSq = 0;
             for (let i = 0, p = 0; i < n; i += 4, p++) {
                 // 加权灰度（感知亮度）
                 const g = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) | 0;
                 gray[p] = g;
-                if (g < min) min = g;
-                if (g > max) max = g;
+                hist[g]++;
+                sum += g; sumSq += g * g;
             }
-            // 线性拉伸到 [0,255]（保留少量边界防噪）
-            const lo = min, hi = max;
-            const range = (hi - lo) || 1;
-            // 写回 rgb 同值灰度，并做对比度拉伸
-            for (let p = 0, i = 0; p < gray.length; p++, i += 4) {
-                let v = ((gray[p] - lo) * 255 / range);
+            // 中值（50%分位）与分位数——用于自适应确定拉伸/二值化阈值
+            const pct = (p) => {
+                const t = p * N; let acc = 0;
+                for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= t) return v; }
+                return 255;
+            };
+            const lo = pct(0.02), hi = pct(0.98);   // 去除极端噪声点
+            const med = pct(0.50);
+            const range = Math.max((hi - lo), 1);
+
+            // 全局对比度拉伸：线性将 [lo,hi] 映射到 [0,255]
+            const lut = new Uint8ClampedArray(256);
+            for (let v = 0; v < 256; v++) {
+                let x = ((v - lo) * 255 / range);
+                if (x < 0) x = 0; else if (x > 255) x = 255;
+                lut[v] = x;
+            }
+            // 伽马校正判断：若画面整体偏暗（中值 < 128）且对比度低，用伽马提亮暗部
+            const std = Math.sqrt(Math.max(0, sumSq / N - (sum / N) * (sum / N)));
+            const gamma = (med < 110 && std < 70) ? 0.85 : 1.0; // 暗且低对比 → 提亮
+
+            // 写回 rgb 同值灰度 + 对比度拉伸 + 伽马
+            for (let p = 0, i = 0; p < N; p++, i += 4) {
+                let v = lut[gray[p]];
+                if (gamma !== 1.0) v = 255 * Math.pow(v / 255, gamma);
                 v = v < 0 ? 0 : (v > 255 ? 255 : v);
                 d[i] = d[i + 1] = d[i + 2] = v;
                 // alpha 保留
@@ -131,13 +154,17 @@ window.Recognition = (function () {
             reader.setHints(hints);
 
             // 用 canvas 归一化（铺白底）再取灰度，避免透明/暗背景干扰
+            // 缩放到长边 960，避免手机拍摄的高清照片过大导致解码慢/内存压力
+            const MAX = 960;
+            let scale = MAX / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
+            if (scale > 1) scale = 1;
             const cv = document.createElement('canvas');
-            cv.width = img.naturalWidth || img.width;
-            cv.height = img.naturalHeight || img.height;
+            cv.width = Math.round((img.naturalWidth || img.width) * scale);
+            cv.height = Math.round((img.naturalHeight || img.height) * scale);
             const ctx = cv.getContext('2d', { willReadFrequently: true });
             ctx.fillStyle = '#fff';
             ctx.fillRect(0, 0, cv.width, cv.height);
-            ctx.drawImage(img, 0, 0);
+            ctx.drawImage(img, 0, 0, cv.width, cv.height);
             const imd = ctx.getImageData(0, 0, cv.width, cv.height);
             const d = imd.data, W = cv.width, H = cv.height;
             const lum = new Uint8ClampedArray(W * H);
@@ -171,20 +198,26 @@ window.Recognition = (function () {
             .filter((l) => l.length >= 1 && l.length <= 60);
 
         let best = '';
-        for (const line of lines) {
+        for (const raw of lines) {
+            // 先去 OCR 空格归一化，避免「出版社」被空格分隔而漏判为作者
+            const line = cleanCjkSpaces(raw);
             // 含作者标志词
-            if (/作者|原著|改写|编著|原著|译|著|编|绘|文|图/.test(line)) {
+            if (/作者|原著|改写|编著|译|著|编|绘|文|图/.test(line)) {
+                // 强排除：明显是出版社/公司/系列名，或含出版社关键词的行直接跳过
+                if (/出版社|出版公司|有限公司|集团|图书|书店|编辑部|委员会|ISBN|书号|定价|¥|￥/.test(line)) continue;
                 const t = line
                     // 去掉标志词本身及前后冗余
                     .replace(/^(作者|原著|编著|译者|绘图|插图|文字|编绘|主编|著|译|绘|编|文|图)\s*[:：]?\s*/g, '')
                     .replace(/\s*(作者|著|编著|译|绘|插画|文|图)\s*$/g, '')
                     .replace(/^[\s·,，。、:：\-—【】\[\]()（）]+|[\s·,，。、:：\-—【】\[\]()（）]+$/g, '')
                     .trim();
+                // 再强排除一次：清洗后仍含出版社等关键词
+                if (/(出版社|出版公司|有限公司|集团|图书|书店|编辑部|委员会)/.test(t)) continue;
                 // 纯中文/含分隔符的作者名，且不为纯数字/英文长串
                 if (t && t.length >= 2 && t.length <= 30 && !/^\d+$/.test(t) &&
                     !/^(第|卷一|册|系列|全|注音|拼音|双语|精装|彩图|立体|洞洞).*$/s.test(t)) {
                     // 不能是明显书名（含"的/记/经/传/故事"等且超过淡记号时尤其像书名）
-                    if (!/(出版社|公司|集团|出版|ISBN|书号|定价|¥|￥)/.test(t)) {
+                    if (!/(的|记|经|传|故事|选|读本|导论|概论)/.test(t)) {
                         best = t;
                     }
                 }
@@ -291,18 +324,20 @@ window.Recognition = (function () {
         let image;
         try { image = await preprocess(file); } catch (e) { image = file; }
 
-        // 2) 主识别 PSM3(AUTO)
-        let text = '';
-        try { text = await _recognizeOnce(worker, image, 3); } catch (e) { /* ignore */ }
-
-        // 3) 若主识别几乎无汉字，补一次 PSM6(SINGLE_BLOCK) 提高召回，二者合并
-        const hasCn = /[\u4e00-\u9fa5]/.test(text);
-        if (!hasCn) {
+        // 2) 多模式识别汇总：PSM3(AUTO) + PSM6(SINGLE_BLOCK) + PSM11(稀疏文本)
+        //    不同拆分模式对「大标题 + 大面积插画」「深底浅字艺术字」的封面召回率不同，
+        //    全部跑一遍再统一从候选里挑最优书名，避免单一模式漏掉标题。
+        const modes = [3, 6, 11];
+        let allText = '';
+        for (const psm of modes) {
             try {
-                const t2 = await _recognizeOnce(worker, image, 6);
-                if (t2 && (/[\u4e00-\u9fa5]/.test(t2))) text = text + '\n' + t2;
-            } catch (e) { /* ignore */ }
+                const txt = await _recognizeOnce(worker, image, psm);
+                if (txt && txt.trim()) {
+                    allText = allText ? (allText + '\n' + txt) : txt;
+                }
+            } catch (e) { /* 某个模式失败忽略，继续其余 */ }
         }
+        const text = allText;
 
         const candidates = extractCandidates(text);
         // 书名做空格归一化，去除 OCR 字间空格（如「小 王 子」→「小王子」）
