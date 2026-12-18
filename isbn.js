@@ -88,7 +88,11 @@ window.ISBN = (function () {
         const q = encodeURIComponent(String(title).trim());
         const url = 'https://www.googleapis.com/books/v1/volumes?q=' + q + '&maxResults=1';
         try {
-            const r = await fetch(url);
+            const r = await Promise.race([
+                fetch(url),
+                // 超时兜底：防止移动网络不佳时无限等待造成「一直转圈」
+                new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 6000)),
+            ]);
             if (!r.ok) return null;
             const j = await r.json();
             const item = j && j.items && j.items[0];
