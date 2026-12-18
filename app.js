@@ -668,7 +668,7 @@
     function openScanner(mode) {
         // 关闭上一步可能残留的扫码
         stopCamera();
-        scanner = { mode: mode, reader: null, stream: null };
+        scanner = { mode: mode, reader: null, stream: null, scanning: true };
         const overlay = $('#scanner-overlay');
         const title = $('#scanner-title');
         const tip = $('#scanner-tip');
@@ -712,7 +712,9 @@
             try { await video.play(); } catch (e) { /* 已加载则忽略 */ }
             scanner.stream = stream;
 
-            // zxing 的 BrowserMultiFormatReader 在「构造函数」接收 hints，而非 setOptions
+            tip.textContent = '将条形码对准取景框，自动识别';
+            // 自建连续解码帧循环（替代 zxing 高层 decodeFromStream，
+            // 其内部 HTMLCanvasElementLuminanceSource 因静态 FRAME_INDEX 翻转灰度导致连续解码不稳定）
             const hints = new Map();
             const formats = [
                 ZXing.BarcodeFormat.EAN_13,
@@ -722,22 +724,57 @@
             ];
             hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
             hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
-            const reader = new ZXing.BrowserMultiFormatReader(hints);
-            scanner.reader = reader;
+            const reader = new ZXing.MultiFormatReader();
+            reader.setHints(hints);
 
-            tip.textContent = '将条形码对准取景框，自动识别';
-            // 连续解码（直接用已拿到的 MediaStream）
-            await reader.decodeFromStream(stream, video, (txt) => {
-                if (txt) {
-                    const isbn = window.Recognition.normalizeIsbn(txt);
-                    if (isbn) {
-                        stopCamera();
-                        handleIsbn(scanner.mode, isbn);
-                    } else {
-                        tip.textContent = '未识别到有效 ISBN，请对准条形码重试';
-                    }
+            const cap = document.createElement('canvas');
+            const capCtx = cap.getContext('2d', { willReadFrequently: true });
+            let lastResult = null;
+            let silentFrames = 0;
+
+            const loop = () => {
+                if (!scanner || !scanner.scanning) return;
+                if (!video.videoWidth || video.readyState < 2) {
+                    scanner.scanTimer = setTimeout(loop, 120);
+                    return;
                 }
-            });
+                cap.width = video.videoWidth;
+                cap.height = video.videoHeight;
+                capCtx.drawImage(video, 0, 0);
+                let imd, lum;
+                try {
+                    imd = capCtx.getImageData(0, 0, cap.width, cap.height);
+                    const d = imd.data, W = cap.width, H = cap.height;
+                    lum = new Uint8ClampedArray(W * H);
+                    for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+                        if (d[i + 3] === 0) { lum[j] = 255; }
+                        else { lum[j] = (306 * d[i] + 601 * d[i + 1] + 117 * d[i + 2]) >> 10; }
+                    }
+                    const source = new ZXing.RGBLuminanceSource(lum, W, H);
+                    const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source));
+                    const res = reader.decode(bitmap);
+                    if (res) {
+                        const txt = res.getText();
+                        const isbn = window.Recognition.normalizeIsbn(txt);
+                        if (isbn && isbn !== lastResult) {
+                            lastResult = isbn;
+                            silentFrames = 0;
+                            stopCamera();
+                            handleIsbn(scanner.mode, isbn);
+                            return;
+                        }
+                    }
+                } catch (e) { /* 本帧未识别，忽略 */ }
+                silentFrames++;
+                if (silentFrames < 6) {
+                    tip.textContent = '将条形码对准取景框，自动识别';
+                } else {
+                    tip.textContent = '未识别到，请将条形码完整、清晰地对准取景框';
+                }
+                scanner.scanTimer = setTimeout(loop, 120);
+            };
+            scanner.reader = reader; // 兼容 stopCamera 的 reader.reset()
+            scanner.scanTimer = setTimeout(loop, 150);
         } catch (e) {
             console.error('摄像头启动失败:', e);
             let msg = (e && e.message) || '未知错误';
@@ -753,6 +790,11 @@
     }
 
     function stopCamera() {
+        // 停止自建解码帧循环
+        if (scanner) {
+            scanner.scanning = false;
+            if (scanner.scanTimer) { clearTimeout(scanner.scanTimer); scanner.scanTimer = null; }
+        }
         try {
             if (scanner && scanner.reader) scanner.reader.reset();
         } catch (e) {}
