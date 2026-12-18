@@ -15,21 +15,31 @@ window.Recognition = (function () {
 
     // 复用单个 worker，避免每次识别都重复初始化（懒加载）
     let workerPromise = null;
+    const WORKER_TIMEOUT = 45000; // 手机慢网络/慢设备下，45 秒未就绪则报错并重置，避免永远转圈
 
     function getWorker(onProgress) {
         if (workerPromise) return workerPromise;
-        workerPromise = Tesseract.createWorker('chi_sim', 1, {
-            workerPath: OCR_BASE + 'worker.min.js',
-            corePath: OCR_BASE,
-            langPath: OCR_BASE,
-            workerBlobURL: false, // 关键：让 worker 从真实 URL 加载，保证 core/lang 相对路径正确
-            logger: (m) => {
-                if (m.status === 'recognizing text' && onProgress) {
-                    onProgress(Math.round((m.progress || 0) * 100));
-                } else if (onProgress) {
-                    onProgress(0);
-                }
-            },
+        // 包装超时：createWorker 内部可能因 wams/语言包加载慢而久不 resolve，
+        // 超时后把 workerPromise 置空并抛错，让上层提示可重试，而不是无响应转圈。
+        workerPromise = Promise.race([
+            Tesseract.createWorker('chi_sim', 1, {
+                workerPath: OCR_BASE + 'worker.min.js',
+                corePath: OCR_BASE,
+                langPath: OCR_BASE,
+                workerBlobURL: false, // 关键：让 worker 从真实 URL 加载，保证 core/lang 相对路径正确
+                logger: (m) => {
+                    if (m.status === 'recognizing text' && onProgress) {
+                        onProgress(Math.round((m.progress || 0) * 100));
+                    } else if (onProgress) {
+                        onProgress(0);
+                    }
+                },
+            }),
+            new Promise((_, rej) => setTimeout(() => rej(new Error('识别引擎加载超时，请检查网络后重试')), WORKER_TIMEOUT)),
+        ]).catch((err) => {
+            // 初始化失败后重置，允许下次重试
+            workerPromise = null;
+            throw err;
         });
         return workerPromise;
     }
@@ -55,17 +65,12 @@ window.Recognition = (function () {
 
     function preprocess(file) {
         return loadImage(file).then((img) => {
-            // 放大至长边 1600，提升小字分辨率
-            const MAX = 1600;
-            let w = img.width, h = img.height;
-            const longSide = Math.max(w, h);
-            if (longSide > MAX || longSide < 800) {
-                const scale = MAX / longSide;
-                w = Math.round(w * Math.min(scale, 1) || w);
-                h = Math.round(h * Math.min(scale, 1) || h);
-                if (scale > 1) { w = Math.round(img.width * scale); h = Math.round(img.height * scale); }
-                else { w = img.width; h = img.height; }
-            }
+            // 放大/缩小至长边 1200。原 1600 在手机上处理高清照片易内存超限卡死，1200 对书名识别足够。
+            const MAX = 1200;
+            let scale = MAX / Math.max(img.width, img.height);
+            if (scale > 1) scale = 1; // 小图不放大，避免失真与拖慢
+            const w = Math.round(img.width * scale);
+            const h = Math.round(img.height * scale);
 
             const canvas = document.createElement('canvas');
             canvas.width = w; canvas.height = h;
@@ -109,9 +114,9 @@ window.Recognition = (function () {
     async function detectBarcode(file) {
         if (!file) return '';
         try {
-            // 用浏览器版多格式解码器，从图片 DOM 直接解码
+            // 用底层解码器 + 手动灰度源（规避 BrowserMultiFormatReader 高层封装的
+            // HTMLCanvasElementLuminanceSource 静态 FRAME_INDEX 灰度翻转缺陷）
             const img = await loadImage(file);
-            const reader = new ZXing.BrowserMultiFormatReader();
             // 限制到一维码（含 EAN-13 / EAN-8 / UPC），更快更准
             const hints = new Map();
             const formats = [
@@ -120,11 +125,28 @@ window.Recognition = (function () {
                 ZXing.BarcodeFormat.UPC_A,
                 ZXing.BarcodeFormat.UPC_E,
             ];
-            formats.forEach((f) => hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, (hints.get(ZXing.DecodeHintType.POSSIBLE_FORMATS) || []).concat([f])));
-            reader.setOptions({ hints, tryHarder: true });
+            hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
+            hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+            const reader = new ZXing.MultiFormatReader();
+            reader.setHints(hints);
 
-            // decodeFromCanvasOrImage 接收 img 或 canvas
-            const result = await reader.decodeFromImageElement(img);
+            // 用 canvas 归一化（铺白底）再取灰度，避免透明/暗背景干扰
+            const cv = document.createElement('canvas');
+            cv.width = img.naturalWidth || img.width;
+            cv.height = img.naturalHeight || img.height;
+            const ctx = cv.getContext('2d', { willReadFrequently: true });
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, cv.width, cv.height);
+            ctx.drawImage(img, 0, 0);
+            const imd = ctx.getImageData(0, 0, cv.width, cv.height);
+            const d = imd.data, W = cv.width, H = cv.height;
+            const lum = new Uint8ClampedArray(W * H);
+            for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+                lum[j] = (306 * d[i] + 601 * d[i + 1] + 117 * d[i + 2]) >> 10;
+            }
+            const source = new ZXing.RGBLuminanceSource(lum, W, H);
+            const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source));
+            const result = reader.decode(bitmap);
             return result && result.getText ? normalizeIsbn(result.getText()) : '';
         } catch (e) {
             // 未检测到条码 / 解码失败 → 返回空
@@ -172,6 +194,22 @@ window.Recognition = (function () {
     }
 
     // ------------------------------------------------------------
+    // 文本空格归一化：去掉中文字符之间的空格（OCR 常在字间加空格，
+    // 例如「小 王 子」→「小王子」）。保留英文单词间的空格。
+    // ------------------------------------------------------------
+    function cleanCjkSpaces(s) {
+        if (!s) return s;
+        // 反复替换直到稳定，处理连续多空格
+        let out = String(s);
+        for (let i = 0; i < 5; i++) {
+            const next = out.replace(/([\u4e00-\u9fa5\u3040-\u30ff])\s+([\u4e00-\u9fa5\u3040-\u30ff])/g, '$1$2');
+            if (next === out) break;
+            out = next;
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------
     // 从 OCR 文本中提取书名候选
     // 策略：按行拆分，去除明显非书名行（作者行/版权行/出版社/英文/数字），
     //       优先取最长且含汉字的行作为书名。
@@ -180,6 +218,7 @@ window.Recognition = (function () {
         if (!text) return [];
         const lines = text.split(/\r?\n/)
             .map((l) => l.trim())
+            .map((l) => cleanCjkSpaces(l))
             .filter((l) => l.length >= 2);
 
         // 过滤掉明显不是书名的行
@@ -190,7 +229,10 @@ window.Recognition = (function () {
             if (/^[a-z0-9\s@.]+$/i.test(line)) return true; // 纯英文/数字
             if (/^\d{4}[-\/年]?\d{0,2}/.test(line)) return true; // 日期/年份
             if (/ISBN|书号|定价|¥|￥|\d+\.\d+元/.test(t)) return true;
-            if (/作者|编著|绘|译|文|图/.test(line) && line.length < 12) return true;
+            // 作者行标志：用去掉空格后的长度判断，避免被 OCR 空格虚增而漏判
+            // 注意覆盖行尾单字「著/编/译/绘/文/图」等作者标志词
+            if (/作者|编著|著$|编$|译$|绘$|文$|图$|改写|原著/.test(line) &&
+                line.replace(/\s+/g, '').length < 12) return true;
             if (/^[·.、\-—]+$/.test(line)) return true;
             return false;
         };
@@ -199,12 +241,22 @@ window.Recognition = (function () {
         return candidates;
     }
 
-    // 评分书名候选：长度 + 汉字占比 + 位置（靠近顶部更可能是主标题）
+    // 评分书名候选：有效汉字长度 + 汉字占比 + 位置（靠近顶部更可能是主标题）
+    // 关键：用去空格后的长度评分，避免 OCR 字间空格虚增长度把作者行误判为书名；
+    //       对过长行（作者全名/描述/副标题）施加惩罚。
     function scoreCandidate(c, index) {
         const hasCn = /[\u4e00-\u9fa5]/.test(c);
         if (!hasCn) return -1;
-        // 位置越靠前权重越高
-        return c.length * 10 + (10 - Math.min(index, 10));
+        const clean = c.replace(/\s+/g, '');
+        const cnCount = (clean.match(/[\u4e00-\u9fa5]/g) || []).length;
+        const len = clean.length;
+        // 位置越靠前权重越高（主标题通常位于封面偏上）
+        let score = cnCount * 20 + (10 - Math.min(index, 10));
+        // 书名一般 2~14 字；过长多为作者名串/描述/副标题，逐字惩罚
+        if (len > 16) score -= (len - 16) * 4;
+        // 空格过多（OCR 断字）轻微惩罚
+        score -= (c.match(/\s+/g) || []).length;
+        return score;
     }
 
     // 选择最可能是书名的候选
@@ -253,7 +305,9 @@ window.Recognition = (function () {
         }
 
         const candidates = extractCandidates(text);
-        const best = pickBest(candidates);
+        // 书名做空格归一化，去除 OCR 字间空格（如「小 王 子」→「小王子」）
+        let best = pickBest(candidates);
+        if (best) best = cleanCjkSpaces(best).replace(/\s+/g, '');
         const author = extractAuthorName(text);
 
         // 知识库补全
