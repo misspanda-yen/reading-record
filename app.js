@@ -700,7 +700,15 @@
         let stream = null;
         try {
             // 显式请求摄像头：优先后置（facingMode: environment），失败则任意摄像头
-            const constraints = { audio: false, video: { facingMode: { ideal: 'environment' } } };
+            // 同时请求合理分辨率（1280×720 优先），避免真机默认输出超高分辨率导致解码卡顿
+            const constraints = {
+                audio: false,
+                video: {
+                    facingMode: { ideal: 'environment' },
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 },
+                },
+            };
             try {
                 stream = await navigator.mediaDevices.getUserMedia(constraints);
             } catch (envErr) {
@@ -729,6 +737,8 @@
 
             const cap = document.createElement('canvas');
             const capCtx = cap.getContext('2d', { willReadFrequently: true });
+            // 解码帧尺寸：限长边 MAX_SCAN，避免真机摄像头原始超大分辨率导致每帧 getImageData + 解码卡顿
+            const MAX_SCAN = 960;
             let lastResult = null;
             let silentFrames = 0;
 
@@ -738,9 +748,15 @@
                     scanner.scanTimer = setTimeout(loop, 120);
                     return;
                 }
-                cap.width = video.videoWidth;
-                cap.height = video.videoHeight;
-                capCtx.drawImage(video, 0, 0);
+                // 缩放到适合条码解码的尺寸（保持宽高比）
+                const vw = video.videoWidth, vh = video.videoHeight;
+                let w = vw, h = vh;
+                if (Math.max(w, h) > MAX_SCAN) {
+                    const s = MAX_SCAN / Math.max(w, h);
+                    w = Math.round(w * s); h = Math.round(h * s);
+                }
+                if (cap.width !== w) { cap.width = w; cap.height = h; }
+                capCtx.drawImage(video, 0, 0, w, h);
                 let imd, lum;
                 try {
                     imd = capCtx.getImageData(0, 0, cap.width, cap.height);
